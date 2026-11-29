@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <istream>
+#include <new>
 #include <ostream>
 #include <sstream>
 #include <stdexcept>
@@ -497,6 +498,13 @@ Replay replay(std::istream &in) {
         out.certified = ledger.certified();
         if (!out.certified)
             out.message = ledger.U() ? std::to_string(ledger.open_count()) + " nodes still open" : "no incumbent";
+    } catch (const std::bad_alloc &) {
+        // The ledger of the replay is destroyed by now, so its memory is free
+        // again. A failed allocation says nothing about the record.
+        out.certified = false;
+        out.message = "the replay ran out of memory (std::bad_alloc). The record was not judged and is not shown to be"
+                      " wrong. A replay with more memory, about the memory of the original run, is needed to judge it,"
+                      " and the record may then certify";
     } catch (const std::exception &e) {
         out.certified = false;
         out.message = std::string("malformed record: ") + e.what();

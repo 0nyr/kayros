@@ -33,6 +33,7 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <new>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -787,6 +788,28 @@ void record_gates(const std::string &prune_record, const std::string &cut_record
         std::istringstream in(prune_record);
         const ex::Replay rep = ex::replay(in);
         expect(rep.certified && rep.U == Q(4) && rep.operations == 5 && rep.incumbent == Routes{{1, 2}}, "in-process replay of the prune record");
+    }
+    // An allocation that fails during the replay is reported as such, not as a
+    // malformed record. The stream serves the record up to its 2nd operation and
+    // then throws std::bad_alloc, which getline passes on since badbit is in
+    // the exception mask of the stream.
+    {
+        struct Starved : std::stringbuf {
+            using std::stringbuf::stringbuf;
+            int_type underflow() override {
+                const int_type c = std::stringbuf::underflow();
+                if (traits_type::eq_int_type(c, traits_type::eof())) throw std::bad_alloc();
+                return c;
+            }
+        };
+        const std::string text = prune_record.substr(0, prune_record.find("\nbranch ") + 1);
+        Starved buf(text);
+        std::istream in(&buf);
+        in.exceptions(std::ios::badbit);
+        const ex::Replay rep = ex::replay(in);
+        expect(!rep.certified && rep.operations == 1 && rep.message.find("ran out of memory (std::bad_alloc).") != std::string::npos
+                   && rep.message.find("not shown to be wrong") != std::string::npos && rep.message.find("malformed") == std::string::npos,
+               "replay out of memory: " + rep.message);
     }
     const std::vector<std::string> L = lines(prune_record);
     std::vector<std::size_t> offers, branches, closes;
