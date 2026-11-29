@@ -169,6 +169,7 @@ CloseOutcome Ledger::close(int node, const std::vector<std::array<int, 3>> &cuts
     Result res = price(instance_, duals, options);
     c.negative_count = res.negative_count;
     c.negatives = std::move(res.negatives);
+    c.stop = res.stop;
     if (res.status != Status::finished) return c.reason = "exact pass unresolved", c;
     if (!res.min_rc) {  // R_nu is empty, so no solution lies in the node
         remove(node, cert);

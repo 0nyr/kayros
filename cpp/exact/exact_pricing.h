@@ -100,8 +100,12 @@ struct Counters {
 
 enum class Status { finished, unresolved };
 
+// The limit that stopped the pass, none when it finished.
+enum class Stop { none, label_limit, time_limit, memory_limit };
+
 struct Result {
     Status status = Status::finished;
+    Stop stop = Stop::none;   // set exactly when status is unresolved
     std::optional<Q> min_rc;  // set only when finished and some route exists
     std::vector<int> best_route;
     long long negative_count = 0;

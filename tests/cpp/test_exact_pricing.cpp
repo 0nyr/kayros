@@ -420,6 +420,7 @@ void limit_gates(Tally &t) {
                 ++unresolved;
                 if (res.status != ex::Status::unresolved || res.min_rc || !res.best_route.empty())
                     t.fail("a pass stopped by its label limit must be unresolved without a minimum");
+                if (res.stop != ex::Stop::label_limit) t.fail("a pass stopped by its label limit must report the label limit");
                 for (const auto &[route, rc] : res.negatives) {
                     ++negatives;
                     auto it = ref.rc.find(route);
@@ -451,12 +452,22 @@ void limit_gates(Tally &t) {
         ++t.checks;
         if (high.status != free.status || high.min_rc != free.min_rc || high.counters.created != free.counters.created)
             t.fail("a memory limit that does not trip changed the pass");
+        if (free.status == ex::Status::finished && (free.stop != ex::Stop::none || high.stop != ex::Stop::none))
+            t.fail("a finished pass must report no limit");
         if (free.counters.created < 256) continue;
         o.memory_limit = 1;
         const ex::Result res = ex::price(I, D, o);
         ++memory_stops;
         if (res.status != ex::Status::unresolved || res.min_rc || !res.best_route.empty() || res.counters.created != 256)
             t.fail("a pass stopped by its memory limit must be unresolved without a minimum, at its 256th label");
+        if (res.stop != ex::Stop::memory_limit) t.fail("a pass stopped by its memory limit must report the memory limit");
+        // A time limit far below the time of 256 labels stops the pass at the same label.
+        ex::Options timed;
+        timed.dominance = false;
+        timed.time_limit = 1e-12;
+        const ex::Result late = ex::price(I, D, timed);
+        if (late.status != ex::Status::unresolved || late.min_rc || late.counters.created != 256 || late.stop != ex::Stop::time_limit)
+            t.fail("a pass stopped by its time limit must be unresolved without a minimum and report the time limit");
         for (const auto &[route, rc] : res.negatives) {
             auto it = ref.rc.find(route);
             if (it == ref.rc.end() || it->second != rc) t.fail("pass stopped by memory returned a wrong negative route");

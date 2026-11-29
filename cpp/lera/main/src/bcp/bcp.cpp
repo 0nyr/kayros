@@ -473,14 +473,19 @@ BCP::Exit BCP::ExactLoop(Node* node, CGExecutionLog& cg_log, bool at_pop)
 		++passes_run;
 		if (!stored) ++closes_at_processing;
 		if (close.removed) { ++ledger_removed_by_close; return finish(Exit::Removed, "removed"); }
-		// A close without bound was refused or its pass did not finish.
-		// A pass stopped by the time limit given to it is the time limit of the run.
-		// The pass has no other limit than time and memory, so an unresolved pass
-		// that did not run out of time ran out of memory.
+		// A close without bound was refused or its pass did not finish. The ledger
+		// reports the limit that stopped an unfinished pass. The pass gets the
+		// remaining time and the memory limit of the run, so these are the limits
+		// of the run. The search gives the pass no label limit.
 		if (!close.delta)
 		{
-			if (deadline.Reached() || pass_s >= remaining) return time_stop();
-			if (close.reason == "exact pass unresolved" && MemoryMonitor::LimitBytes() > 0) return memory_stop();
+			switch (close.stop)
+			{
+				case kayros::exact::Stop::time_limit: return time_stop();
+				case kayros::exact::Stop::memory_limit: return memory_stop();
+				case kayros::exact::Stop::label_limit: return stop("exact_pass_label_limit");
+				case kayros::exact::Stop::none: break;
+			}
 			return stop("close_refused: " + close.reason);
 		}
 		node->ledger_bound = true;

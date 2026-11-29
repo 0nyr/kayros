@@ -238,14 +238,19 @@ struct Pricer {
         if (opt.on_route) opt.on_route(path(id), dur, rc);
     }
 
+    bool stop(Stop s) {
+        res.stop = s;
+        return limit_hit = true;
+    }
+
     bool limits() {
         const long long created = res.counters.created;
-        if (opt.label_limit > 0 && created >= opt.label_limit) return limit_hit = true;
-        if ((created & 255) == 0 && opt.time_limit > 0 && elapsed() > opt.time_limit) return limit_hit = true;
+        if (opt.label_limit > 0 && created >= opt.label_limit) return stop(Stop::label_limit);
+        if ((created & 255) == 0 && opt.time_limit > 0 && elapsed() > opt.time_limit) return stop(Stop::time_limit);
         // Same place and frequency as the time limit. A stop only makes the pass
         // unresolved, so this test can turn a finished pass into an unresolved one
         // and can never change a minimum that the pass returns.
-        if ((created & 255) == 0 && opt.memory_limit > 0 && resident_bytes() >= opt.memory_limit) return limit_hit = true;
+        if ((created & 255) == 0 && opt.memory_limit > 0 && resident_bytes() >= opt.memory_limit) return stop(Stop::memory_limit);
         return false;
     }
 

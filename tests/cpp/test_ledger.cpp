@@ -689,6 +689,7 @@ void hand_gates(std::string *prune_record, std::string *cut_record) {
         lim.label_limit = 1;
         const ex::CloseOutcome c = L.close(0, {}, pi, {}, lim);
         expect(!c.removed && c.reason == "exact pass unresolved" && !c.bound && s.same(L), "unresolved pass accepted: " + c.reason);
+        expect(c.stop == ex::Stop::label_limit, "label limit: the close does not report the label limit");
         expect(!L.prune(0).removed && s.same(L), "unresolved pass stored a bound");
     }
     // A memory limit of 1 byte leaves the pass unresolved. The limit is read every
@@ -718,6 +719,13 @@ void hand_gates(std::string *prune_record, std::string *cut_record) {
             lim.memory_limit = 1;
             const ex::CloseOutcome c = L.close(0, {}, pi, {}, lim);
             expect(!c.removed && c.reason == "exact pass unresolved" && !c.bound && s.same(L), "memory limit: pass accepted: " + c.reason);
+            expect(c.stop == ex::Stop::memory_limit, "memory limit: the close does not report the memory limit");
+            // A time limit far below the time of 256 labels leaves the pass unresolved in the same way.
+            ex::Limits slow;
+            slow.time_limit = 1e-12;
+            const ex::CloseOutcome tc = L.close(0, {}, pi, {}, slow);
+            expect(!tc.removed && tc.reason == "exact pass unresolved" && !tc.bound && s.same(L), "time limit: pass accepted: " + tc.reason);
+            expect(tc.stop == ex::Stop::time_limit, "time limit: the close does not report the time limit");
             expect(!L.prune(0).removed && s.same(L), "memory limit: unresolved pass stored a bound");
             // A limit far above the process changes nothing.
             lim.memory_limit = 1LL << 62;
@@ -725,6 +733,7 @@ void hand_gates(std::string *prune_record, std::string *cut_record) {
             const ex::CloseOutcome z = L.close(0, {}, pi, {});
             expect(h.bound && z.bound && *h.bound == *z.bound && h.removed == z.removed && h.negative_count == z.negative_count,
                    "memory limit: a limit that does not trip changed the close");
+            expect(h.stop == ex::Stop::none && z.stop == ex::Stop::none, "a finished pass reports a limit");
         }
     }
     {
