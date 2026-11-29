@@ -1,7 +1,9 @@
 // An LP outcome that the backend does not map to a known status must stop the
-// search without incumbent or bound (defect D1 of the M2 inventory, HiGHS
-// backend). The search cases inject DidNotStart, the status that an
-// unmapped LP status produced before the repair, and Unresolved.
+// search without incumbent or bound (defect D1 of the M2 inventory). The test
+// runs on both LP backends. An iteration limit of 0 with presolve off gives a
+// status that the wrapper does not map (HiGHS kIterationLimit, CPLEX
+// CPX_STAT_ABORT_IT_LIM). The search cases inject DidNotStart, the status that
+// an unmapped LP status produced before the repair, and Unresolved.
 #include <goc/goc.h>
 
 #include <cstdlib>
@@ -49,6 +51,16 @@ static Formulation* small_lp()
     return formulation;
 }
 
+// Solver options that stop the simplex before its first iteration.
+static nlohmann::json iteration_limit()
+{
+#ifdef GOC_LP_BACKEND_HIGHS
+    return {{"simplex_iteration_limit", 0}, {"presolve", "off"}};
+#else
+    return {{"CPX_PARAM_ITLIM", 0}, {"CPX_PARAM_PREIND", 0}};
+#endif
+}
+
 static void lp_and_colgen()
 {
     {
@@ -59,11 +71,11 @@ static void lp_and_colgen()
         require(log.incumbent_value.IsSet() && log.duals.IsSet(), "control LP value and duals");
         delete formulation;
     }
-    // An iteration limit is a HiGHS status outside the mapped ones.
+    // An iteration limit is a status outside the mapped ones on both backends.
     {
         Formulation* formulation = small_lp();
         LPSolver solver;
-        solver.config = {{"simplex_iteration_limit", 0}, {"presolve", "off"}};
+        solver.config = iteration_limit();
         auto log = solver.Solve(formulation, {LPOption::Duals, LPOption::Incumbent});
         require(name(*log.status) == "Unresolved", "iteration-limited LP status " + name(*log.status));
         require(!log.incumbent_value.IsSet() && !log.duals.IsSet() && !log.incumbent.IsSet(),
@@ -73,7 +85,7 @@ static void lp_and_colgen()
     {
         Formulation* formulation = small_lp();
         LPSolver solver;
-        solver.config = {{"simplex_iteration_limit", 0}, {"presolve", "off"}};
+        solver.config = iteration_limit();
         int pricing_calls = 0;
         PricingFunction pricing = [&](const std::vector<double>&, double, Duration, CGExecutionLog*) { ++pricing_calls; };
         auto log = solve_colgen(formulation, nullptr, Duration(60, DurationUnit::Seconds), pricing, &solver, {});

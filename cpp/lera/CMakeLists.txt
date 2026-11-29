@@ -205,13 +205,10 @@ set(KAYROS_CPP_TESTS
     exact_slopes
     exact_master
     node_loop
+    lp_unresolved
 )
 if(LERA_LP_BACKEND STREQUAL "cplex")
     list(APPEND KAYROS_CPP_TESTS cplex_variable_domains)
-endif()
-# The unresolved-status test drives HiGHS through its options.
-if(LERA_LP_BACKEND STREQUAL "highs")
-    list(APPEND KAYROS_CPP_TESTS lp_unresolved)
 endif()
 set(KAYROS_CPP_TEST_RUNS)
 foreach(name IN LISTS KAYROS_CPP_TESTS)
