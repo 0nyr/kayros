@@ -789,10 +789,7 @@ void record_gates(const std::string &prune_record, const std::string &cut_record
         const ex::Replay rep = ex::replay(in);
         expect(rep.certified && rep.U == Q(4) && rep.operations == 5 && rep.incumbent == Routes{{1, 2}}, "in-process replay of the prune record");
     }
-    // An allocation that fails during the replay is reported as such, not as a
-    // malformed record. The stream serves the record up to its 2nd operation and
-    // then throws std::bad_alloc, which getline passes on since badbit is in
-    // the exception mask of the stream.
+    // An allocation that fails during the replay is reported as such, not as a malformed record. The stream serves the record up to its 2nd operation and then throws std::bad_alloc, which getline passes on since badbit is in the exception mask of the stream.
     {
         struct Starved : std::stringbuf {
             using std::stringbuf::stringbuf;

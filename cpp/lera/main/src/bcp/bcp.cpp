@@ -473,10 +473,7 @@ BCP::Exit BCP::ExactLoop(Node* node, CGExecutionLog& cg_log, bool at_pop)
 		++passes_run;
 		if (!stored) ++closes_at_processing;
 		if (close.removed) { ++ledger_removed_by_close; return finish(Exit::Removed, "removed"); }
-		// A close without bound was refused or its pass did not finish. The ledger
-		// reports the limit that stopped an unfinished pass. The pass gets the
-		// remaining time and the memory limit of the run, so these are the limits
-		// of the run. The search gives the pass no label limit.
+		// A close without bound was refused or its pass did not finish. The ledger reports the limit that stopped an unfinished pass. The pass gets the remaining time and the memory limit of the run, so these are the limits of the run. The search gives the pass no label limit.
 		if (!close.delta)
 		{
 			switch (close.stop)

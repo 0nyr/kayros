@@ -104,8 +104,7 @@ def test_raw_closure_cannot_certify_an_invalid_incumbent(instance_path, monkeypa
 
 @pytest.mark.parametrize("instance_path", RIFKI, ids=["Rifki-1"])
 def test_instance_refused_by_the_exact_layer_fails_before_the_search(instance_path):
-    # A demand above the capacity passes the library checks of the instance and
-    # is refused by the constructor of the ledger, so the solve must fail there.
+    # A demand above the capacity passes the library checks of the instance and is refused by the constructor of the ledger, so the solve must fail there.
     loaded = load_td_instance(instance_path)
     capacity = loaded.instance.vehicle_capacity
     loaded.instance.demands[3] = capacity + 1

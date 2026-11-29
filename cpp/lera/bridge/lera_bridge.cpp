@@ -105,11 +105,7 @@ kayros::exact::InstanceData ledger_instance(const kayros::Instance& ci) {
     return d;
 }
 
-// The input that the exact layer refuses, for the message of a refused solve. It
-// names the field, its value and the bound for the checks of the Ledger
-// constructor (ledger.h) and the customer count of the exact pass. The other
-// refusals of the exact instance (arcs, knots, horizons) are named by the message
-// of its constructor.
+// The input that the exact layer refuses, for the message of a refused solve. It names the field, its value and the bound for the checks of the Ledger constructor (ledger.h) and the customer count of the exact pass. The other refusals of the exact instance (arcs, knots, horizons) are named by the message of its constructor only.
 std::string refused_input(const kayros::Instance& ci) {
     std::ostringstream m;
     if (ci.num_customers < 1 || ci.num_customers > kayros::exact::max_customers)
@@ -135,9 +131,7 @@ std::string solve_exact_json(const std::string& payload, const SolveParams& para
 
     // Preserve the original binary64 data before preprocessing mutates the payload. Every column of the master is evaluated on it by the exact header.
     const kayros::Instance checker_inst = build_checker_instance(inst.at("mamut_raw"));
-    // The ledger of the exact layer, 1 per solve, built before any search. When
-    // the exact layer refuses the instance, no run on it could claim optimality,
-    // so the solve fails here with the refusal and the input that caused it.
+    // The ledger of the exact layer, 1 per solve, built before any search. When the exact layer refuses the instance, no run on it could claim optimality, so the solve fails here with the refusal and the input that caused it.
     std::unique_ptr<kayros::exact::Ledger> ledger;
     try {
         ledger = std::make_unique<kayros::exact::Ledger>(ledger_instance(checker_inst),

@@ -499,8 +499,7 @@ Replay replay(std::istream &in) {
         if (!out.certified)
             out.message = ledger.U() ? std::to_string(ledger.open_count()) + " nodes still open" : "no incumbent";
     } catch (const std::bad_alloc &) {
-        // The ledger of the replay is destroyed by now, so its memory is free
-        // again. A failed allocation says nothing about the record.
+        // The ledger of the replay is destroyed by now, so its memory is free again. A failed allocation says nothing about the record.
         out.certified = false;
         out.message = "the replay ran out of memory (std::bad_alloc). The record was not judged and is not shown to be"
                       " wrong. A replay with more memory, about the memory of the original run, is needed to judge it,"
