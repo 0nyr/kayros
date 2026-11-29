@@ -192,6 +192,8 @@ def solve_exact(
     """Search for a minimum-duration solution and check incumbents under td-binary64-exact-v1.
 
     Input, warm starts and incumbent callbacks follow kayros.solve. The native search optimizes Duration. Exact feasibility and strict rational improvement determine which candidates reach the callback and the result. The status "optimal" comes from the ledger of the exact layer (see ExactResult). When record_path is given, the ledger record is written there, certified or not, for the verifier program kayros_ledger_verify.
+
+    Raises ValueError, before any search, when the exact layer refuses the instance (for example more customers than its pass accepts, which is 255, a capacity above 2^62 or a demand above the capacity). The message names the refusal and the input that caused it.
     """
     if isinstance(instance, LoadedTDInstance):
         if verify:

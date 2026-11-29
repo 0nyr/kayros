@@ -102,6 +102,24 @@ def test_raw_closure_cannot_certify_an_invalid_incumbent(instance_path, monkeypa
     assert result.cost is result.exact_cost is result.certified_dual_bound is None
 
 
+@pytest.mark.parametrize("instance_path", RIFKI, ids=["Rifki-1"])
+def test_instance_refused_by_the_exact_layer_fails_before_the_search(instance_path):
+    # A demand above the capacity passes the library checks of the instance and
+    # is refused by the constructor of the ledger, so the solve must fail there.
+    loaded = load_td_instance(instance_path)
+    capacity = loaded.instance.vehicle_capacity
+    loaded.instance.demands[3] = capacity + 1
+    events = []
+    expected = (
+        r"^the exact layer refuses this instance \(demand outside 0\.\.capacity\)\. "
+        rf"Customer 3 has demand {capacity + 1}, outside 0 to the vehicle capacity {capacity}\. "
+        r"No search was run"
+    )
+    with pytest.raises(ValueError, match=expected):
+        solve_exact(loaded, time_limit=120, on_incumbent=lambda event, routes: events.append(event))
+    assert events == []
+
+
 @pytest.mark.parametrize("instance_path", C101, ids=["C101"])
 def test_memory_limit_is_independent_of_incumbent_status(instance_path):
     result = solve_exact(instance_path, time_limit=120, memory_limit_mb=1)
