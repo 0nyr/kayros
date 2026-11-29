@@ -38,6 +38,8 @@ public:
 	// evaluation rejects (customers not visited exactly once, fleet limit
 	// exceeded), and that it accepts at a value other than the LP or MIP value.
 	int artificial_candidate_count = 0, rejected_candidate_count = 0, repriced_candidate_count = 0;
+	// The rejected candidates that visit every customer once with more routes than the fleet limit (a part of rejected_candidate_count).
+	int fleet_refused_candidate_count = 0;
 	// Maximum number of routes of a solution, or -1 when the fleet is unbounded.
 	// The master has no fleet row, so only the exact evaluation enforces it.
 	int fleet_limit = -1;
@@ -180,6 +182,8 @@ private:
 	// the LP or MIP value, kept for the count of re-priced candidates.
 	// Returns: if the solution became the incumbent.
 	bool AcceptIncumbent(const goc::Valuation& z, double native_value, const std::string& origin);
+	// True when z is integral, selects no artificial column, visits every customer exactly once and has more routes than the fleet limit.
+	bool ExceedsFleet(const goc::Valuation& z) const;
 	
 	// Exact mode. A node is either removed by the ledger, or still open in the
 	// ledger (to be queued or branched), or the run stops without claim.

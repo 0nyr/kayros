@@ -132,8 +132,8 @@ struct Search
 	Search(int n, long long cap, double depot, double between, const std::vector<GraphPath>& seeds)
 		: Search(n, instance(n, cap, depot, between), seeds) {}
 
-	Search(int n, ex::InstanceData data, const std::vector<GraphPath>& seeds)
-		: n(n), D(n + 2), spf(n + 2), ledger(std::move(data), std::nullopt)
+	Search(int n, ex::InstanceData data, const std::vector<GraphPath>& seeds, std::optional<int> fleet = std::nullopt)
+		: n(n), D(n + 2), spf(n + 2), ledger(std::move(data), fleet)
 	{
 		for (int i = 0; i <= n; ++i)
 			for (int j = 1; j <= n + 1; ++j)
@@ -334,6 +334,38 @@ static void refusals()
 	}
 }
 
+// A binding fleet limit (ruling S139-D13). 3 customers, capacity 3, every leg from or to the depot takes 1/2 and every leg between customers 2. A singleton costs 1, a pair 3 and the route of the 3 customers 5. The optimum is the 3 singletons at 3. With at most 2 routes the best solution is a pair and a singleton at 4. The master has no fleet row, so its root optimum is the 3 singletons, an integral solution with 3 routes that the search refuses. The root has no arc to branch on and the run must end with the reason fleet_limit, without claim, with or without the warm start at 4. Under a fleet limit of 3 the same search certifies 3.
+static void fleet()
+{
+	const std::vector<GraphPath> seeds{{0, 1, 4}, {0, 2, 4}, {0, 3, 4}, {0, 1, 2, 4}, {0, 2, 3, 4}, {0, 1, 3, 4}};
+	for (const bool warm: {false, true})
+	{
+		Search s(3, instance(3, 3, 0.5, 2.0), seeds, 2);
+		solver::BCP bcp(s.D, &s.spf);
+		bcp.fleet_limit = 2;
+		bcp.ledger = &s.ledger;
+		if (warm) require(bcp.OfferInitialRoutes({{1, 2}, {3}}) && *s.ledger.U() == 4, "fleet case: warm start at 4");
+		VRPSolution solution(INFTY, {});
+		auto log = s.Run(bcp, &solution);
+		const std::string tag = warm ? "fleet case with warm start" : "fleet case";
+		std::clog << tag << ": status " << name(log.status) << ", reason '" << bcp.unresolved_reason << "', fleet refusals "
+		          << bcp.fleet_refused_candidate_count << ", rejected " << bcp.rejected_candidate_count << "\n";
+		require(name(log.status) == "Unresolved" && bcp.unresolved_reason == "fleet_limit",
+		        tag + " ends Unresolved with fleet_limit, got " + name(log.status) + " '" + bcp.unresolved_reason + "'");
+		require(bcp.fleet_refused_candidate_count >= 1 && bcp.fleet_refused_candidate_count <= bcp.rejected_candidate_count,
+		        tag + ": the integral root with 3 routes is counted as a fleet refusal");
+		require(!s.ledger.certified() && s.ledger.open_count() > 0, tag + " leaves the root open");
+		require(warm ? s.ledger.U() && *s.ledger.U() == 4 : !s.ledger.U(), tag + ": the incumbent is the warm start or none");
+	}
+	Search s(3, instance(3, 3, 0.5, 2.0), seeds, 3);
+	solver::BCP bcp(s.D, &s.spf);
+	bcp.fleet_limit = 3;
+	VRPSolution solution(INFTY, {});
+	auto log = s.Run(bcp, &solution);
+	require(name(log.status) == "Optimum" && s.ledger.certified() && *s.ledger.U() == 3 && bcp.fleet_refused_candidate_count == 0,
+	        "fleet limit 3 certifies 3, got " + name(log.status) + " '" + bcp.unresolved_reason + "'");
+}
+
 // Without a ledger the search runs as before and is never optimal.
 static void without_ledger()
 {
@@ -361,6 +393,7 @@ int main()
 	warm();
 #ifndef KAYROS_WIRING_MUTANT_TEST
 	refusals();
+	fleet();
 #endif
 	triangle();
 	pop_close();

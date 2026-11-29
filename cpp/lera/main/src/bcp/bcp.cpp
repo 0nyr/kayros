@@ -104,7 +104,12 @@ bool BCP::AcceptIncumbent(const Valuation& z, double native_value, const string&
 	}
 	bool partition = routes > 0;
 	for (Vertex v = 1; v < D.NbVertices()-1; ++v) partition &= visits[v] == 1;
-	if (!partition || (fleet_limit >= 0 && routes > fleet_limit)) { ++rejected_candidate_count; return false; }
+	if (!partition || (fleet_limit >= 0 && routes > fleet_limit))
+	{
+		++rejected_candidate_count;
+		if (partition) ++fleet_refused_candidate_count;
+		return false;
+	}
 	if (ledger)
 	{
 		// In exact mode the ledger evaluates the routes itself and decides.
@@ -121,6 +126,24 @@ bool BCP::AcceptIncumbent(const Valuation& z, double native_value, const string&
 	clog << "New UB: " << z_ub << " (" << origin << ") - time: " << tsol << endl;
 	if (on_incumbent) on_incumbent(tsol, goc::VRPSolution(z_ub, spf->InterpretSolution(ub)), origin);
 	return true;
+}
+
+bool BCP::ExceedsFleet(const Valuation& z) const
+{
+	if (fleet_limit < 0 || !z.IsInteger()) return false;
+	int routes = 0;
+	vector<int> visits(D.NbVertices(), 0);
+	for (const auto& y_val: z)
+	{
+		if (y_val.second < 0.5) continue;
+		if (spf->IsArtificial(y_val.first)) return false;
+		++routes;
+		const auto& path = spf->RouteOf(y_val.first).path;
+		for (int k = 1; k < (int)path.size()-1; ++k) ++visits[path[k]];
+	}
+	for (Vertex v = 1; v < D.NbVertices()-1; ++v)
+		if (visits[v] != 1) return false;
+	return routes > fleet_limit;
 }
 
 void BCP::Unresolve(const string& reason)
@@ -159,7 +182,9 @@ bool BCP::OfferColumns(const vector<int>& columns, double native_value, const st
 	{
 		// An equal or larger cost is no rejection. Anything else is a candidate
 		// that is not a solution under the exact evaluation.
+		// The integral exact LP solution covers every customer once (the customer rows are equalities), so more routes than the fleet limit is a fleet refusal.
 		if (!o.cost) ++rejected_candidate_count;
+		if (!o.cost && fleet_limit >= 0 && (int)routes.size() > fleet_limit) ++fleet_refused_candidate_count;
 		return false;
 	}
 	++ledger_offers_accepted;
@@ -672,7 +697,13 @@ void BCP::BranchNode(Node* node)
     int selected_infeasible = 0;
     if (x_most.empty()) ++unbranched_fractional_count;
 	// In exact mode the node stays open in the ledger, so the run has no claim.
-	if (x_most.empty() && ledger) { Unresolve("no_branching_candidate"); *log.branching_time += rolex_branch.Pause(); return; }
+	// When the solution of the node is a solution of the instance but for its number of routes, the fleet limit is what keeps the node open. The master has no fleet row and the bound of the ledger ignores a binding fleet limit (ruling S139-D13), so the run ends with the reason fleet_limit.
+	if (x_most.empty() && ledger)
+	{
+		Unresolve(ExceedsFleet(node->opt) ? "fleet_limit" : "no_branching_candidate");
+		*log.branching_time += rolex_branch.Pause();
+		return;
+	}
 	if (!x_most.empty())
 	{
 		double best_estimate = -INFTY;

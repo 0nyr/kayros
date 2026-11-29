@@ -119,6 +119,18 @@ def test_instance_refused_by_the_exact_layer_fails_before_the_search(instance_pa
     assert events == []
 
 
+@pytest.mark.parametrize("instance_path", RIFKI, ids=["Rifki-1"])
+def test_binding_fleet_limit_ends_with_its_reason(instance_path):
+    # The optimum of Rifki-1 n=10 has 3 routes. With at most 2, the root of the master (which has no fleet row) is integral with 3 routes, so it can be neither closed nor branched.
+    loaded = load_td_instance(instance_path)
+    loaded.instance.num_vehicles = 2
+    result = solve_exact(loaded, time_limit=120)
+    assert result.termination_reason == "fleet_limit" and result.certified_dual_bound is None
+    assert result.status in ("feasible", "no_incumbent") and len(result.routes) <= 2
+    master = result.raw["exact_master"]
+    assert 0 < master["fleet_refused_candidates"] <= master["rejected_candidates"]
+
+
 @pytest.mark.parametrize("instance_path", C101, ids=["C101"])
 def test_memory_limit_is_independent_of_incumbent_status(instance_path):
     result = solve_exact(instance_path, time_limit=120, memory_limit_mb=1)

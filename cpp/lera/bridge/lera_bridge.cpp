@@ -530,6 +530,7 @@ std::string solve_exact_json(const std::string& payload, const SolveParams& para
         {"infeasible_singletons", infeasible_singletons},
         {"artificial_candidates", bcp.artificial_candidate_count},
         {"rejected_candidates", bcp.rejected_candidate_count},
+        {"fleet_refused_candidates", bcp.fleet_refused_candidate_count},
         {"repriced_candidates", bcp.repriced_candidate_count}};
     // See the comment at the declaration of the counters.
     result["pricing_integrity"] = {
