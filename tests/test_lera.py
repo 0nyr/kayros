@@ -272,7 +272,7 @@ def test_split_pass_closes_with_the_cost_of_the_forward_pass(instance_path):
     assert d["split_closes"] == 0 and d["removed_by_split"] == 0 and d["split_fallbacks"] == 0 and d["forward_closes"] > 0
     assert f["forward_closes"] == 0 and f["split_closes"] > 0 and f["removed_by_split"] == f["removed_by_close"]
     assert d["root_pass"] in ("forward", "") and f["root_pass"] in ("split", "")
-    closes = lambda raw: [line for line in raw["ledger"]["record"].split("\n") if line.startswith("close ")]
+    closes = lambda raw: [line for line in raw["ledger"]["record"].split("\n") if line.startswith("close node ")]
     assert closes(default.raw) and all(" split " not in line for line in closes(default.raw))
     assert closes(forced.raw) and all(" split " in line for line in closes(forced.raw))
     middle = solve_exact(loaded, time_limit=300, exact_forward_cap=37.5)
