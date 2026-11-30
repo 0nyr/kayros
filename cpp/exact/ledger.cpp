@@ -141,7 +141,7 @@ bool Ledger::reaches(const Q &L) const { return L >= *U_; }
 // Claim 1 with the Delta of Claim 9. The checks below make every input valid for
 // price, which therefore does not throw on them.
 CloseOutcome Ledger::close(int node, const std::vector<std::array<int, 3>> &cuts, const std::vector<Q> &pi,
-                           const std::vector<Q> &sigma, const Limits &limits) {
+                           const std::vector<Q> &sigma, const Limits &limits, const std::optional<Q> &split) {
     const int n = instance_.n;
     CloseOutcome c;
     auto it = open_.find(node);
@@ -159,6 +159,7 @@ CloseOutcome Ledger::close(int node, const std::vector<std::array<int, 3>> &cuts
     cert.cuts = cuts;
     for (const Q &p : pi) cert.pi.push_back(canonical(p));
     for (const Q &s : sigma) cert.sigma.push_back(canonical(s));
+    if (split) cert.split = canonical(*split);
     if (sgn(cert.pi[0]) != 0) return c.reason = "pi[0] must be 0", c;  // L sums pi over the customers only
     for (const Q &s : cert.sigma)
         if (s > 0) return c.reason = "positive cut multiplier", c;
@@ -167,6 +168,7 @@ CloseOutcome Ledger::close(int node, const std::vector<std::array<int, 3>> &cuts
     options.label_limit = limits.label_limit;
     options.time_limit = limits.time_limit;
     options.memory_limit = limits.memory_limit;
+    options.split = cert.split;
     Result res = price(instance_, duals, options);
     c.negative_count = res.negative_count;
     c.negatives = std::move(res.negatives);
@@ -262,6 +264,7 @@ void write_operation(std::ostream &out, const Operation &op) {
         for (std::size_t k = 0; k < c.cuts.size(); ++k)
             out << ' ' << c.cuts[k][0] << ' ' << c.cuts[k][1] << ' ' << c.cuts[k][2] << ' ' << c.sigma[k].get_str();
         out << " delta " << opt_q(c.delta) << " L " << opt_q(c.bound) << " U " << op.U.get_str();
+        if (c.split) out << " split " << c.split->get_str();
         break;
     }
     }
@@ -359,6 +362,11 @@ Operation read_operation(const std::string &line) {
         c.bound = t.opt_rational();
         t.expect("U");
         op.U = t.rational();
+        std::string w;
+        if (t.in >> w) {
+            if (w != "split") throw std::runtime_error("unexpected token '" + w + "'");
+            c.split = t.rational();
+        }
     } else {
         throw std::runtime_error("unknown operation '" + kind + "'");
     }
@@ -385,7 +393,7 @@ std::string apply(Ledger &ledger, const Operation &op) {
     case Operation::Kind::close: {
         if (!ledger.U() || *ledger.U() != op.U) return "U differs from the record";
         const Certificate &c = op.certificate;
-        const CloseOutcome r = ledger.close(op.node, c.cuts, c.pi, c.sigma);
+        const CloseOutcome r = ledger.close(op.node, c.cuts, c.pi, c.sigma, {}, c.split);
         if (!r.removed) return "close did not remove the node: " + r.reason;
         if (r.delta != c.delta || r.bound != c.bound) return "delta or L differs from the record";
         return "";

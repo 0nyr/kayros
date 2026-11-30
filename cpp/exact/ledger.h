@@ -12,8 +12,10 @@
 //   they form a solution of exact cost below U. Claim 3 needs U to be the exact
 //   cost of a solution.
 // - branch(node, i, j) replaces the node by its 2 children of Claim 2.
-// - close(node, cuts, pi, sigma) runs the exact pass (Claim 9) and computes the
+// - close(node, cuts, pi, sigma, limits, split) runs the exact pass (Claim 9) and computes the
 //   bound of Claim 1. The node is removed iff it has no feasible route or L >= U.
+//   With a split time T, the pass is the split pass at T (exact_pricing.h), whose
+//   Delta is the same for every T. Any rational T is accepted.
 // - prune(node) removes the node iff the largest bound stored by an earlier close
 //   is at least the current U. Claim 1 does not depend on U.
 // certified() is Claim 3, true iff no node is open and an incumbent exists.
@@ -26,6 +28,8 @@
 // by close or prune. write() serialises it with a header that rebuilds the
 // instance, and replay() rebuilds a new ledger from such a file and replays it
 // (criterion 6, program ledger_verify).
+//
+// A close made with the split pass ends its line with the 2 tokens "split T", T the split time as an exact rational in the form of the other rationals of the record. The replay runs the split pass at that T. A close line without them replays with the forward pass, as every record written before the split pass existed. Nothing else of the record depends on the pass.
 #pragma once
 
 #include "exact/exact_pricing.h"
@@ -63,6 +67,7 @@ struct Certificate {
     std::vector<Q> pi;     // n+1 entries, pi[0] = 0
     std::vector<Q> sigma;  // 1 per cut, each <= 0
     std::optional<Q> delta, bound;
+    std::optional<Q> split;  // split time of the pass, none for the forward pass
 };
 
 // One line of the record.
@@ -124,7 +129,7 @@ public:
     OfferOutcome offer(const std::vector<std::vector<int>> &routes);
     BranchOutcome branch(int node, int i, int j);
     CloseOutcome close(int node, const std::vector<std::array<int, 3>> &cuts, const std::vector<Q> &pi,
-                       const std::vector<Q> &sigma, const Limits &limits = {});
+                       const std::vector<Q> &sigma, const Limits &limits = {}, const std::optional<Q> &split = std::nullopt);
     PruneOutcome prune(int node);
 
     bool certified() const { return open_.empty() && U_.has_value(); }
