@@ -96,6 +96,8 @@ struct CloseOutcome {
     long long negative_count = 0;
     std::vector<std::pair<std::vector<int>, Q>> negatives;  // routes of exactly negative reduced cost
     Stop stop = Stop::none;  // the limit that stopped the pass, set iff reason is "exact pass unresolved"
+    int level = 0;           // Result.level of the pass
+    Counters counters;       // of the pass, for the logs
 };
 
 struct PruneOutcome {

@@ -613,6 +613,9 @@ std::string solve_exact_json(const std::string& payload, const SolveParams& para
             {"ledger_arcs_added_to_search", bcp.ledger_arcs_added_to_search},
             {"ledger_arcs_master_only", bcp.ledger_arcs_master_only},
             {"visits", visits}};
+        if (bcp.stopped_pass)
+            result["exact_layer"]["stopped_pass"] = {{"reason", bcp.stopped_pass->reason}, {"level", bcp.stopped_pass->level},
+                {"created", bcp.stopped_pass->created}, {"pruned", bcp.stopped_pass->pruned}, {"seconds", bcp.stopped_pass->seconds}};
     }
     result["incumbents"] = incumbents;
     if (!warm_log.is_null()) result["warm_start"] = warm_log;

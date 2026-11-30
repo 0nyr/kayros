@@ -96,6 +96,15 @@ public:
 	// already columns of the master (added at other nodes since).
 	int passes_run = 0, passes_avoided = 0, closes_at_processing = 0, closes_at_pop = 0;
 	int pop_retries = 0, pop_stale_columns = 0;
+	// The last exact pass that a limit stopped: the limit, the number of customers of the labels being
+	// created at the stop, the labels created and those dropped by the completion bound, and its seconds.
+	struct StoppedPass {
+		std::string reason;
+		int level = 0;
+		long long created = 0, pruned = 0;
+		double seconds = 0;
+	};
+	std::optional<StoppedPass> stopped_pass;
 	// Arcs that the ledger forbids at a child and that the search had not
 	// forbidden (added to the search's own set), and arcs absent from the
 	// search digraph that only fix columns of the master.

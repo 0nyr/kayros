@@ -19,6 +19,22 @@ using namespace nyr;
 
 namespace solver
 {
+namespace
+{
+// The name of the limit, as the termination reason of the run spells it.
+string stop_name(kayros::exact::Stop s)
+{
+	switch (s)
+	{
+		case kayros::exact::Stop::label_limit: return "exact_pass_label_limit";
+		case kayros::exact::Stop::time_limit: return "time_limit";
+		case kayros::exact::Stop::memory_limit: return "memory_limit";
+		case kayros::exact::Stop::none: break;
+	}
+	return "none";
+}
+}  // namespace
+
 BCP::BCP(
 	const Digraph& D, 
 	SPF* spf
@@ -501,6 +517,12 @@ BCP::Exit BCP::ExactLoop(Node* node, CGExecutionLog& cg_log, bool at_pop)
 		// A close without bound was refused or its pass did not finish. The ledger reports the limit that stopped an unfinished pass. The pass gets the remaining time and the memory limit of the run, so these are the limits of the run. The search gives the pass no label limit.
 		if (!close.delta)
 		{
+			if (close.stop != kayros::exact::Stop::none)
+			{
+				stopped_pass = StoppedPass{stop_name(close.stop), close.level, close.counters.created, close.counters.pruned, pass_s};
+				clog << "Exact pass stopped by " << stopped_pass->reason << ": level " << close.level << ", created " << close.counters.created
+					<< ", pruned " << close.counters.pruned << ", " << pass_s << " s" << endl;
+			}
 			switch (close.stop)
 			{
 				case kayros::exact::Stop::time_limit: return time_stop();
