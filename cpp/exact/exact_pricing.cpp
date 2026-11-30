@@ -281,7 +281,7 @@ struct Pricer {
         std::sort(items.begin(), items.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
         long long used = 0;
         for (const auto &[ratio, x] : items) {
-            if (used + I.dem[x] > rem) { lambda = kval[x] / integer(I.dem[x]); break; }
+            if (I.dem[x] > rem - used) { lambda = kval[x] / integer(I.dem[x]); break; }  // 0 <= used <= rem, no overflow
             used += I.dem[x];
         }
         for (const auto &[ratio, x] : items) {
