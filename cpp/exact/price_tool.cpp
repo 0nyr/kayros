@@ -3,7 +3,8 @@
 // prototype, so its gate scripts run unchanged on this build.
 //
 // Usage: kayros_exact_price INSTANCE.txt DUALS.txt [--no-dom] [--node-limit N] [--time-limit S]
-//                           [--dump-routes FILE] [--eval-paths FILE] [--neg-cap K]
+//                           [--dump-routes FILE] [--eval-paths FILE] [--neg-cap K] [--memory-limit BYTES] [--split T]
+// --split T runs the split pass at the rational T (for example 6180 or 12361/2).
 // With --eval-paths, each line of FILE is a customer sequence, and the program
 // prints its exact duration computed with the leg code of the pass, or INFEASIBLE.
 #include "exact/exact_pricing.h"
@@ -106,6 +107,7 @@ int main(int argc, char **argv) {
         else if (o == "--time-limit") opt.time_limit = std::atof(argv[++i]);
         else if (o == "--memory-limit") opt.memory_limit = std::atoll(argv[++i]);
         else if (o == "--neg-cap") opt.negative_cap = std::atoi(argv[++i]);
+        else if (o == "--split") opt.split = rat(argv[++i]);
         else if (o == "--dump-routes") dump_path = argv[++i];
         else if (o == "--eval-paths") eval_path = argv[++i];
         else { std::cerr << "unknown option " << o << "\n"; return 2; }
@@ -150,6 +152,10 @@ int main(int argc, char **argv) {
           << ",\"labels_extended\":" << s.extended << ",\"labels_empty\":" << s.empty
           << ",\"completed\":" << s.completed << ",\"dom_tests\":" << s.dom_tests << ",\"dom_scans\":" << s.dom_scans << ",\"shadow_rejections\":" << s.shadow_rejections << ",\"pruned\":" << s.pruned
           << ",\"max_knots\":" << s.max_knots
+          << ",\"split\":" << (opt.split ? "\"" + opt.split->get_str() + "\"" : std::string("null"))
+          << ",\"crossing\":" << s.crossing << ",\"bw_created\":" << s.bw_created << ",\"bw_dominated\":" << s.bw_dominated
+          << ",\"join_pairs\":" << s.join_pairs << ",\"join_pruned\":" << s.join_pruned
+          << ",\"phase\":" << static_cast<int>(r.phase) << ",\"level\":" << r.level
           << ",\"wall_s\":" << r.seconds << ",\"read_s\":" << read_s << ",\"peak_rss_kb\":" << peak_rss_kb() << ",\"negatives\":[";
         for (std::size_t k = 0; k < r.negatives.size(); ++k)
             o << (k ? "," : "") << "{\"path\":" << json_path(r.negatives[k].first) << ",\"rc\":\"" << r.negatives[k].second.get_str() << "\"}";
