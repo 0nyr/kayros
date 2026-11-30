@@ -121,6 +121,21 @@ def test_instance_refused_by_the_exact_layer_fails_before_the_search(instance_pa
 
 
 @pytest.mark.parametrize("instance_path", RIFKI, ids=["Rifki-1"])
+def test_demand_that_could_overflow_a_load_is_refused_with_its_input(instance_path):
+    # The pass refuses a demand above 2^63 - 1 minus the capacity first ("demand too large"), and the message still names the customer and its demand.
+    loaded = load_td_instance(instance_path)
+    capacity = loaded.instance.vehicle_capacity
+    loaded.instance.demands[3] = 2**63 - 1
+    expected = (
+        r"^the exact layer refuses this instance \(demand too large\)\. "
+        rf"Customer 3 has demand {2**63 - 1}, outside 0 to the vehicle capacity {capacity}\. "
+        r"No search was run"
+    )
+    with pytest.raises(ValueError, match=expected):
+        solve_exact(loaded, time_limit=120)
+
+
+@pytest.mark.parametrize("instance_path", RIFKI, ids=["Rifki-1"])
 def test_fleet_limit_zero_is_refused_and_not_read_as_unlimited(instance_path):
     # The library accepts num_vehicles = 0. The payload passes it through, and the exact layer refuses K < 1 before the search, so 0 is never read as an unlimited fleet (-1).
     loaded = load_td_instance(instance_path)

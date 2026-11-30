@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <deque>
@@ -26,6 +27,9 @@ Instance::Instance(long long capacity, double lo, double hi, std::optional<doubl
     if (capacity < 0) throw std::invalid_argument("negative capacity");
     for (const CustomerInput &c : customers)
         if (c.demand < 0) throw std::invalid_argument("negative demand");
+    // A stored label has a load q <= capacity, so q + demand cannot overflow.
+    for (const CustomerInput &c : customers)
+        if (c.demand > LLONG_MAX - capacity) throw std::invalid_argument("demand too large");
     const int N = n + 1;
     dem.assign(N, 0);
     cust.resize(N), has_win.assign(N, false), win_close.resize(N), service.resize(N);
@@ -256,7 +260,7 @@ struct Pricer {
             }
     }
 
-    // A lower bound of the reduced cost of every completion T of l to the end depot. The duration of l.T is at least min_duration(f_l) + the value of T without its duals (travel >= mt, waiting >= 0), and the cut penalties that T adds are >= 0. The knapsack term counts each customer outside U_l at most once, by the Lagrangian bound of the fractional knapsack, valid for any lambda >= 0, so the binary64 order of the items only chooses lambda. The table term also excludes 2-cycles.
+    // A lower bound of the reduced cost of every completion T of l to the end depot. The duration of l.T is at least min_duration(f_l) + the value of T without its duals (travel >= mt, waiting >= 0), and the cut penalties that T adds are >= 0. The knapsack term counts each customer outside U_l at most once, by the Lagrangian bound of the fractional knapsack, valid for any lambda >= 0, so the binary64 order of the items only chooses lambda. Ties in that order are broken by the customer index, so lambda, and with it the set of dropped labels, does not depend on the standard library. The table term also excludes 2-cycles.
     Q bound(const Label &l) const {
         const Q base = min_duration(l.f) - l.p + l.cp;
         const long long rem = I.cap - l.q;
@@ -267,7 +271,7 @@ struct Pricer {
             if (I.dem[x] == 0) gain += kval[x];
             else items.push_back({kval[x].get_d() / static_cast<double>(I.dem[x]), x});
         }
-        std::sort(items.begin(), items.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+        std::sort(items.begin(), items.end(), [](const auto &a, const auto &b) { return a.first > b.first || (a.first == b.first && a.second < b.second); });
         long long used = 0;
         for (const auto &[ratio, x] : items) {
             if (I.dem[x] > rem - used) { lambda = kval[x] / integer(I.dem[x]); break; }  // 0 <= used <= rem, no overflow

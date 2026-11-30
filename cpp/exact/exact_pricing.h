@@ -5,9 +5,9 @@
 //
 // With dominance on, a label is dropped when it is created, before any dominance test and before it is stored, if a lower bound of the reduced cost of every completion of the label to the end depot is at least 0 (completion bound).
 //
-// Write m for the exact minimum reduced cost over all feasible routes that respect the capacity and use no forbidden arc. When the pass ends with status finished and dropped no label, min_rc is m, or none when there is no such route. When it dropped a label, min_rc is m if m is negative, and 0 otherwise (also when there is no such route), so max(0, -min_rc) is exact in both cases. Every negative route returned is genuine, with its exact reduced cost. For every feasible route r of negative reduced cost, the pass completes a route of reduced cost at most that of r, and best_route attains m when m is negative. The set of negative routes returned can differ from that of a pass without dropping. When a limit stops the pass, the status is unresolved and no minimum is returned. The negative routes found so far are still returned with their exact reduced costs, since each of them is a genuine route.
+// Write m for the exact minimum reduced cost over all feasible routes that respect the capacity and use no forbidden arc. When the pass ends with status finished and dropped no label, min_rc is m, or none when there is no such route. When it dropped a label, min_rc is m if m is negative, and 0 otherwise (also when there is no such route), so max(0, -min_rc) is exact in both cases. Every negative route returned is genuine, with its exact reduced cost. For every feasible route r of negative reduced cost, the pass completes a route of reduced cost at most that of r, and best_route attains m when m is negative. The set of negative routes returned can differ from that of a pass without dropping, and the list keeps the first negative_cap of them, as before. When a limit stops the pass, the status is unresolved and no minimum is returned. The negative routes found so far are still returned with their exact reduced costs, since each of them is a genuine route.
 //
-// Demands and the capacity must be nonnegative (the Instance refuses them otherwise), since the completion bound counts loads as a knapsack.
+// Demands and the capacity must be nonnegative (the Instance refuses them otherwise), since the completion bound counts loads as a knapsack. The Instance also refuses a demand above LLONG_MAX - capacity, so that a load plus a demand cannot overflow.
 #pragma once
 
 #include <mamut_routing_lib/td_exact.hpp>
@@ -59,7 +59,7 @@ struct Instance {
     std::vector<Q> dmin;                            // (n+1)^2, Claim 8 lower bound d(v, w) where reach holds
     std::vector<Q> mt;                              // (n+1)^2, least arrival - departure over the knots of the arc, 0 without arc
 
-    // customers[k] is customer k+1. Throws std::invalid_argument on input the profile refuses (non-FIFO knots, inverted window), on unequal horizons and on a negative demand or capacity.
+    // customers[k] is customer k+1. Throws std::invalid_argument on input the profile refuses (non-FIFO knots, inverted window), on unequal horizons, on a negative demand or capacity and on a demand above LLONG_MAX - capacity.
     Instance(long long capacity, double lo, double hi, std::optional<double> depot_close,
              const std::vector<CustomerInput> &customers, const std::vector<ArcInput> &arcs);
 

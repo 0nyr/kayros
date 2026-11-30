@@ -15,6 +15,7 @@
 #include "exact/exact_pricing.h"
 
 #include <algorithm>
+#include <climits>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -227,9 +228,12 @@ void g3(const std::string &tag, const ex::Instance &I, const Brute &b, const ex:
     ++t.checks;
     if (rn.status != ex::Status::finished || rn.min_rc != ref.min || rn.negative_count != ref.negatives)
         t.fail(tag + " no-dominance pass: min " + str(rn.min_rc) + " expected " + str(ref.min));
+    if (rn.counters.pruned != 0 || rn.level != 0) t.fail(tag + " a pass without dominance must drop no label and report level 0");
     const ex::Result rd = ex::price(I, D);
     ++t.checks;
     if (rd.status != ex::Status::finished) t.fail(tag + " dominance pass not finished");
+    if (rd.level != 0 || rd.counters.pruned < 0 || rd.counters.pruned > rd.counters.created)
+        t.fail(tag + " a finished pass must report level 0 and drop at most the labels it created");
     std::optional<Q> expected = ref.min;
     if (rd.counters.pruned > 0) {
         ++t.pruning_settings, t.pruned_labels += rd.counters.pruned;
@@ -480,23 +484,32 @@ void shadow_gates(Tally &t) {
     std::cout << "shadow: " << pairs << " curve pairs, exact refusals " << refused << ", shadow rejections " << rejected << '\n';
 }
 
-// The Instance refuses a negative demand and a negative capacity, which the knapsack term of the completion bound cannot take, with std::invalid_argument.
+// The Instance refuses with std::invalid_argument a negative demand and a negative capacity, which the knapsack term of the completion bound cannot take, and a demand above LLONG_MAX - capacity, for which a load plus the demand could overflow. A demand of exactly LLONG_MAX - capacity is accepted.
 void input_gates(Tally &t) {
-    for (const bool demand : {true, false}) {
+    struct Case {
+        const char *what;
+        long long cap, demand;
+        const char *message;  // nullptr: accepted
+    };
+    const Case cases[] = {{"a negative demand", 2, -1, "negative demand"},
+                          {"a negative capacity", -1, 1, "negative capacity"},
+                          {"a demand above LLONG_MAX - capacity", 2, LLONG_MAX - 1, "demand too large"},
+                          {"a demand of LLONG_MAX - capacity", 2, LLONG_MAX - 2, nullptr}};
+    for (const Case &c : cases) {
         Data d = base(2, 2);
         d.arcs = {flat(0, 1, 1), flat(1, 0, 1), flat(0, 2, 1), flat(2, 0, 1)};
-        if (demand) d.cust[1].demand = -1;
-        else d.cap = -1;
-        bool refused = false;
+        d.cap = c.cap, d.cust[1].demand = c.demand;
+        std::string got;
         try {
             build(d);
-        } catch (const std::invalid_argument &) {
-            refused = true;
+        } catch (const std::invalid_argument &e) {
+            got = e.what();
         }
         ++t.checks;
-        if (!refused) t.fail(demand ? "a negative demand was accepted" : "a negative capacity was accepted");
+        if (c.message && got != c.message) t.fail(std::string(c.what) + " was not refused with \"" + c.message + "\" (got \"" + got + "\")");
+        if (!c.message && !got.empty()) t.fail(std::string(c.what) + " was refused: " + got);
     }
-    std::cout << "input: 2 refusals\n";
+    std::cout << "input: 3 refusals and 1 boundary case\n";
 }
 
 // A label limit makes the pass unresolved: no minimum and no best route are returned,
@@ -518,11 +531,17 @@ void limit_gates(Tally &t) {
                 o.label_limit = r.uni(1, 8);
                 const ex::Result res = ex::price(I, D, o);
                 ++t.checks;
-                if (res.counters.created < o.label_limit) continue;  // the pass ended before the limit
+                if (res.counters.created < o.label_limit) {  // the pass ended before the limit
+                    if (res.status != ex::Status::finished || res.level != 0) t.fail("a pass that ends before its label limit must be finished with level 0");
+                    continue;
+                }
                 ++unresolved;
                 if (res.status != ex::Status::unresolved || res.min_rc || !res.best_route.empty())
                     t.fail("a pass stopped by its label limit must be unresolved without a minimum");
                 if (res.stop != ex::Stop::label_limit) t.fail("a pass stopped by its label limit must report the label limit");
+                if (res.level < 1 || res.level > n + 1) t.fail("a pass stopped by its label limit must report a level from 1 to n + 1");
+                if (res.counters.pruned > res.counters.created || (!dominance && res.counters.pruned != 0))
+                    t.fail("a stopped pass drops at most the labels it created, and none without dominance");
                 for (const auto &[route, rc] : res.negatives) {
                     ++negatives;
                     auto it = ref.rc.find(route);
