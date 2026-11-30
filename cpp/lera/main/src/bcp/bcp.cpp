@@ -719,7 +719,7 @@ void BCP::BranchNode(Node* node)
     int selected_infeasible = 0;
     if (x_most.empty()) ++unbranched_fractional_count;
 	// In exact mode the node stays open in the ledger, so the run has no claim.
-	// When the solution of the node is a solution of the instance but for its number of routes, the fleet limit is what keeps the node open. The master has no fleet row and the bound of the ledger ignores a binding fleet limit (ruling S139-D13), so the run ends with the reason fleet_limit.
+	// When the solution of the node is a solution of the instance but for its number of routes, the fleet limit is what keeps the node open. The master has no fleet row and the bound of the ledger ignores a binding fleet limit, so the run ends with the reason fleet_limit.
 	if (x_most.empty() && ledger)
 	{
 		Unresolve(ExceedsFleet(node->opt) ? "fleet_limit" : "no_branching_candidate");

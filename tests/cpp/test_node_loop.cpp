@@ -334,7 +334,7 @@ static void refusals()
 	}
 }
 
-// A binding fleet limit (ruling S139-D13). 3 customers, capacity 3, every leg from or to the depot takes 1/2 and every leg between customers 2. A singleton costs 1, a pair 3 and the route of the 3 customers 5. The optimum is the 3 singletons at 3. With at most 2 routes the best solution is a pair and a singleton at 4. The master has no fleet row, so its root optimum is the 3 singletons, an integral solution with 3 routes that the search refuses. The root has no arc to branch on and the run must end with the reason fleet_limit, without claim, with or without the warm start at 4. Under a fleet limit of 3 the same search certifies 3.
+// A binding fleet limit. 3 customers, capacity 3, every leg from or to the depot takes 1/2 and every leg between customers 2. A singleton costs 1, a pair 3 and the route of the 3 customers 5. The optimum is the 3 singletons at 3. With at most 2 routes the best solution is a pair and a singleton at 4. The master has no fleet row, so its root optimum is the 3 singletons, an integral solution with 3 routes that the search refuses. The root has no arc to branch on and the run must end with the reason fleet_limit, without claim, with or without the warm start at 4. Under a fleet limit of 3 the same search certifies 3.
 static void fleet()
 {
 	const std::vector<GraphPath> seeds{{0, 1, 4}, {0, 2, 4}, {0, 3, 4}, {0, 1, 2, 4}, {0, 2, 3, 4}, {0, 1, 3, 4}};
