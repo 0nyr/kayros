@@ -172,12 +172,7 @@ struct Pricer {
     Result res;
     bool limit_hit = false;
     std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
-    // Tables of the completion bound, built once per pass in rationals from the multipliers and the
-    // allowed arcs. kval[x] = pi_x - (least travel into x) - s_x and kdepot = least travel from a
-    // customer into the end depot. When every demand is positive, with gq their gcd, B1, S1 and B2 are
-    // indexed by (vertex v, remaining capacity / gq): B1 bounds every path from v to the end depot
-    // without a 2-cycle, S1 is the first successor of the value B1, and B2 bounds those of these paths
-    // whose first successor is not S1. gq = 0 when the tables are not built.
+    // Tables of the completion bound, built once per pass in rationals from the multipliers and the allowed arcs. kval[x] = pi_x - (least travel into x) - s_x and kdepot = least travel from a customer into the end depot. When every demand is positive, with gq their gcd, B1, S1 and B2 are indexed by (vertex v, remaining capacity / gq). B1 bounds every path from v to the end depot without a 2-cycle, S1 is the first successor of the value B1, and B2 bounds those of these paths whose first successor is not S1. gq = 0 when the tables are not built.
     std::vector<Q> kval, B1, B2;
     Q kdepot;
     std::vector<int> S1;
@@ -213,9 +208,7 @@ struct Pricer {
         return Q(static_cast<long>(v));
     }
 
-    // The value of a path T = (t_1, ..., t_k) followed by the end depot, from a vertex v, is the sum of
-    // mt over its legs plus the sum of s_t - pi_t over its customers. A table entry is at most the value
-    // of every path that it covers. An entry that covers no path is 0, which bounds the empty set.
+    // The value of a path T = (t_1, ..., t_k) followed by the end depot, from a vertex v, is the sum of mt over its legs plus the sum of s_t - pi_t over its customers. A table entry is at most the value of every path that it covers. An entry that covers no path is 0, which bounds the empty set.
     void build_bounds() {
         const int n = I.n, N = n + 1;
         kval.assign(N, Q(0));
@@ -236,7 +229,7 @@ struct Pricer {
         }
         // Every load is a multiple of g, so the remaining capacity counts in units of g.
         const long long R = I.cap / g;
-        if (R + 1 > (1 << 20) / N) return;  // tables too large: the knapsack term only
+        if (R + 1 > (1 << 20) / N) return;  // too many entries, so only the knapsack term is used
         gq = g, Rq = R;
         B1.assign(N * (R + 1), Q(0)), B2 = B1, S1.assign(N * (R + 1), -1);
         // By increasing r. A successor x of demand d >= 1 unit reads the entries of r - d, already final.
@@ -263,11 +256,7 @@ struct Pricer {
             }
     }
 
-    // A lower bound of the reduced cost of every completion T of l to the end depot. The duration of
-    // l.T is at least min_duration(f_l) + the value of T without its duals (travel >= mt, waiting >= 0),
-    // and the cut penalties that T adds are >= 0. The knapsack term counts each customer outside U_l at
-    // most once, by the Lagrangian bound of the fractional knapsack, valid for any lambda >= 0, so the
-    // binary64 order of the items only chooses lambda. The table term also excludes 2-cycles.
+    // A lower bound of the reduced cost of every completion T of l to the end depot. The duration of l.T is at least min_duration(f_l) + the value of T without its duals (travel >= mt, waiting >= 0), and the cut penalties that T adds are >= 0. The knapsack term counts each customer outside U_l at most once, by the Lagrangian bound of the fractional knapsack, valid for any lambda >= 0, so the binary64 order of the items only chooses lambda. The table term also excludes 2-cycles.
     Q bound(const Label &l) const {
         const Q base = min_duration(l.f) - l.p + l.cp;
         const long long rem = I.cap - l.q;

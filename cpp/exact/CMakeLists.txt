@@ -68,9 +68,7 @@ endfunction()
 kayros_exact_mutant(cut_penalty "pen += w[c];" "{}")
 kayros_exact_mutant(set_inclusion "(M.U & ~L.U).any() || " "")
 kayros_exact_mutant(right_limit "if (k + 1 < bp.size() && G(bp[k], true) > eval(f, bp[k], true)) return false;" "")
-# Mutants of the completion bound. Each makes the bound larger than the least reduced cost of some
-# completion. A mutant that only weakens the bound (always B1 for example) is sound, and no gate on the
-# minimum can catch it.
+# Mutants of the completion bound. Each makes the bound larger than the least reduced cost of some completion. A mutant that only weakens the bound (always B1 for example) is sound, and no gate on the minimum can catch it.
 kayros_exact_mutant(completion_bound "return base + b;" "return base;")
 kayros_exact_mutant(knapsack_term "if (l.U[x] || !(kval[x] > 0)) continue;" "continue;")
 kayros_exact_mutant(two_cycle_term "(pred != 0 && S1[e] == pred) ? B2[e] : B1[e]" "B2[e]")

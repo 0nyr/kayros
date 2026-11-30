@@ -96,8 +96,7 @@ public:
 	// already columns of the master (added at other nodes since).
 	int passes_run = 0, passes_avoided = 0, closes_at_processing = 0, closes_at_pop = 0;
 	int pop_retries = 0, pop_stale_columns = 0;
-	// The last exact pass that a limit stopped: the limit, the number of customers of the labels being
-	// created at the stop, the labels created and those dropped by the completion bound, and its seconds.
+	// The last exact pass that a limit stopped: the limit, the number of customers of the labels being created at the stop, the labels created and those dropped by the completion bound, and its seconds.
 	struct StoppedPass {
 		std::string reason;
 		int level = 0;

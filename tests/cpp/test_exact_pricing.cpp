@@ -4,14 +4,7 @@
 // G1  the leg code of the pass gives td::route_timing on every customer sequence.
 // G2  with dominance off and zero duals, the pass enumerates exactly the feasible
 //     routes of an independent brute force over all sequences, with equal costs.
-// G3  with dominance on, the minimum reduced cost equals that of the brute force,
-//     on random multipliers, cuts and forbidden arcs, and on 5 hand-made cases.
-//     When the completion bound dropped a label, the expected value is the
-//     minimum if it is negative and 0 otherwise (contract in exact_pricing.h).
-//     A second random block (bound gate) draws positive demands, a binding
-//     capacity, demands with a common divisor on some instances, and multipliers
-//     scaled so that the minimum is just below 0, at 0 or just above 0, which is
-//     where a completion bound that is too strong changes the minimum.
+// G3  with dominance on, the minimum reduced cost equals that of the brute force, on random multipliers, cuts and forbidden arcs, and on 5 hand-made cases. When the completion bound dropped a label, the expected value is the minimum if it is negative and 0 otherwise (contract in exact_pricing.h). A second random block (bound gate) draws positive demands, a binding capacity, demands with a common divisor on some instances, and multipliers scaled so that the minimum is just below 0, at 0 or just above 0, which is where a completion bound that is too strong changes the minimum.
 //
 // The brute force uses only the header (td::Arc, td::Customer, td::route_timing)
 // on the raw binary64 data. It shares no code with the pass.
@@ -291,10 +284,7 @@ void random_gates(Tally &t) {
     std::cout << "random: " << instances << " instances, G1 " << g1 << " sequences, G2 " << g2 << " enumerations, G3 " << settings << " settings\n";
 }
 
-// Multipliers D scaled by alpha (pi and sigma together, so sigma stays <= 0). Write a(r) for the sum
-// of pi over r plus the sigma of the cuts that r pays. For the alpha at which the first route reaches
-// reduced cost 0, times (1 + eps), the minimum is just below 0 (eps > 0), exactly 0 (eps = 0) or just
-// above 0 (eps < 0). Returns false when no allowed route has a(r) > 0.
+// Multipliers D scaled by alpha (pi and sigma together, so sigma stays <= 0). Write a(r) for the sum of pi over r plus the sigma of the cuts that r pays. For the alpha at which the first route reaches reduced cost 0, times (1 + eps), the minimum is just below 0 (eps > 0), exactly 0 (eps = 0) or just above 0 (eps < 0). Returns false when no allowed route has a(r) > 0.
 bool scale_to_threshold(const Brute &b, ex::Duals &D, const Q &eps) {
     const Reference zero_cost = reference(b, D);  // rc = c - a
     std::optional<Q> alpha;
@@ -313,9 +303,7 @@ bool scale_to_threshold(const Brute &b, ex::Duals &D, const Q &eps) {
     return true;
 }
 
-// The bound gate: G3 on instances whose completion bound uses its tables. Demands are drawn in 1 to 3,
-// times a common factor 2 or 3 on 1 instance of 3 (the tables then count in units of that factor), and
-// the capacity lies between the largest demand and the total demand minus 1, so that it binds.
+// The bound gate: G3 on instances whose completion bound uses its tables. Demands are drawn in 1 to 3, times a common factor 2 or 3 on 1 instance of 3 (the tables then count in units of that factor), and the capacity lies between the largest demand and the total demand minus 1, so that it binds.
 void bound_gates(Tally &t) {
     const long long before = t.min_mismatches, settings_before = t.pruning_settings, negative_before = t.pruning_negative;
     long long settings = 0, scaled = 0, binding = 0;
@@ -395,22 +383,14 @@ Data set_inclusion_case() {
     return d;
 }
 
-// The table term must exclude a first successor equal to the predecessor only when the predecessor is a
-// customer. 2 customers of demand 1, capacity 2. The best completion of the label (0, 1) is the direct
-// return, whose first successor is the end depot, numbered 0 like the start depot. The table term of
-// (0, 1) is 1, and the next best value (through 2) is 11. A bound that takes the start depot for a
-// visited first successor uses 11, drops (0, 1) and loses the route (1) of reduced cost -1.
+// The table term must exclude a first successor equal to the predecessor only when the predecessor is a customer. 2 customers of demand 1, capacity 2. The best completion of the label (0, 1) is the direct return, whose first successor is the end depot, numbered 0 like the start depot. The table term of (0, 1) is 1, and the next best value (through 2) is 11. A bound that takes the start depot for a visited first successor uses 11, drops (0, 1) and loses the route (1) of reduced cost -1.
 Data depot_predecessor_case() {
     Data d = base(2, 2);
     d.arcs = {flat(0, 1, 1), flat(1, 0, 1), flat(1, 2, 10), flat(2, 1, 10), flat(0, 2, 1), flat(2, 0, 1)};
     return d;
 }
 
-// The recursion of the tables excludes the return to v only when it is the first successor of the
-// value read. 2 customers of demand 1, capacity 3. From 2 with 1 unit left the best path is the direct
-// return (1) and the next best goes through 1 (8). A recursion that excludes the best successor of 2
-// whenever it is not v gives the label (0, 1) the table value 4 instead of -3, drops it, and the route
-// (1, 2) of reduced cost -5 is lost.
+// The recursion of the tables excludes the return to v only when it is the first successor of the value read. 2 customers of demand 1, capacity 3. From 2 with 1 unit left the best path is the direct return (1) and the next best goes through 1 (8). A recursion that excludes the best successor of 2 whenever it is not v gives the label (0, 1) the table value 4 instead of -3, drops it, and the route (1, 2) of reduced cost -5 is lost.
 Data two_cycle_case() {
     Data d = base(2, 3);
     d.arcs = {flat(0, 1, 1), flat(1, 0, 10), flat(1, 2, 1), flat(2, 0, 1), flat(0, 2, 1), flat(2, 1, 1)};
@@ -500,8 +480,7 @@ void shadow_gates(Tally &t) {
     std::cout << "shadow: " << pairs << " curve pairs, exact refusals " << refused << ", shadow rejections " << rejected << '\n';
 }
 
-// The Instance refuses a negative demand and a negative capacity, which the knapsack term of the
-// completion bound cannot take, with std::invalid_argument.
+// The Instance refuses a negative demand and a negative capacity, which the knapsack term of the completion bound cannot take, with std::invalid_argument.
 void input_gates(Tally &t) {
     for (const bool demand : {true, false}) {
         Data d = base(2, 2);

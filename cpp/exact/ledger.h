@@ -92,7 +92,7 @@ struct BranchOutcome {
 struct CloseOutcome {
     bool removed = false;
     std::string reason;
-    std::optional<Q> delta, bound;  // set when the pass finished with a feasible route
+    std::optional<Q> delta, bound;  // set when the pass finished with a minimum (a feasible route exists, or the pass dropped a label)
     long long negative_count = 0;
     std::vector<std::pair<std::vector<int>, Q>> negatives;  // routes of exactly negative reduced cost
     Stop stop = Stop::none;  // the limit that stopped the pass, set iff reason is "exact pass unresolved"
