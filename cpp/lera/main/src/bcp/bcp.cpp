@@ -493,7 +493,7 @@ BCP::Exit BCP::ExactLoop(Node* node, CGExecutionLog& cg_log, bool at_pop)
 			node->exact_bound = value;
 			// The split time for a split pass at this node: the balance of the last Exact-level pricing call, which priced this node, else the middle of the horizon.
 			const auto& X = ledger->instance();
-			node->split_time = std::isnan(split_time_hint) ? ((X.low + X.hend) / 2).get_d() : split_time_hint;
+			node->split_time = std::isnan(split_time_hint) ? kayros::exact::Q((X.low + X.hend) / 2).get_d() : split_time_hint;
 
 			// An integral exact primal solution is a candidate. Offered before the
 			// close, so that the close compares with the lowest U known.
