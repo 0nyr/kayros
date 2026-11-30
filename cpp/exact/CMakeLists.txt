@@ -169,6 +169,7 @@ kayros_ledger_mutant(no_strict "if (U_ && !(cost < *U_)) return" "if (U_ && cost
 kayros_ledger_mutant(no_fleet_check "if (fleet_ && routes.size() > static_cast<std::size_t>(*fleet_)) return" "if (false) return")
 kayros_ledger_mutant(no_depot_in_route "if (v < 1 || v > n) return o.reason = \"route vertex not a customer\", o;" "if (v < 0 || v > n) return o.reason = \"route vertex not a customer\", o;")
 kayros_ledger_mutant(replay_no_bound_check "if (r.delta != c.delta || r.bound != c.bound) return" "if (false) return")
+kayros_ledger_mutant(split_ignored "options.split = cert.split;" "")
 kayros_ledger_mutant(replay_no_U_check "if (!ledger.U() || *ledger.U() != op.U) return" "if (!ledger.U()) return")
 
 add_custom_target(kayros_exact_tests ${KAYROS_EXACT_TEST_RUNS}

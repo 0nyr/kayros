@@ -1030,6 +1030,8 @@ void split_limit_gates(Tally &t) {
                 if (res.status != ex::Status::unresolved || res.min_rc || !res.best_route.empty() || res.stop != ex::Stop::label_limit)
                     t.fail("a split pass stopped by its label limit must be unresolved without a minimum and report the label limit");
                 if (res.level < 1 || res.level > n + 1) t.fail("a stopped split pass must report a level from 1 to n + 1");
+                const ex::Phase half = o.label_limit <= full.counters.created ? ex::Phase::forward : ex::Phase::backward;
+                if (res.phase != half) t.fail("a split pass stopped by its label limit must report the half that was running");
                 for (const auto &[route, rc] : res.negatives) {
                     auto it = ref.rc.find(route);
                     if (it == ref.rc.end() || it->second != rc) t.fail("a stopped split pass returned a wrong negative route");
@@ -1037,7 +1039,7 @@ void split_limit_gates(Tally &t) {
             }
         }
     }
-    // Memory and time limits read in the backward half or the join: on instances without windows or loads, a split pass without dominance at T = 0 creates its labels in the backward half.
+    // Memory and time limits read in the backward half or the join. On instances without windows or loads, a split pass without dominance at T = 0 creates its labels in the backward half.
     for (int seed = 1; seed <= 12; ++seed) {
         Rng r{static_cast<std::uint64_t>(seed) * 7919ULL};
         const int n = 6 + seed % 2;
@@ -1059,8 +1061,8 @@ void split_limit_gates(Tally &t) {
         o.memory_limit = 1;
         const ex::Result res = ex::price(I, D, o);
         ++by_memory, ++stopped;
-        if (res.status != ex::Status::unresolved || res.min_rc || res.stop != ex::Stop::memory_limit || res.counters.bw_created != 256)
-            t.fail("a split pass stopped by its memory limit must be unresolved without a minimum, at its 256th backward label");
+        if (res.status != ex::Status::unresolved || res.min_rc || res.stop != ex::Stop::memory_limit || res.counters.bw_created != 256 || res.phase != ex::Phase::backward)
+            t.fail("a split pass stopped by its memory limit must be unresolved without a minimum, at its 256th backward label, in the backward half");
         ex::Options timed;
         timed.dominance = false;
         timed.split = Q(0);
@@ -1071,6 +1073,34 @@ void split_limit_gates(Tally &t) {
             t.fail("a split pass stopped by its time limit must be unresolved without a minimum, at its 256th backward label");
     }
     if (by_memory == 0) t.fail("no split pass reached 256 backward labels, the limits of the backward half were never read");
+    // A cap on the list of negative routes. Without dominance the split pass finds every negative route, so with a cap of 2 it returns the first 2 distinct ones with their exact reduced costs, and negative_count is at least the number of distinct negative routes.
+    long long capped = 0;
+    for (int seed = 1; seed <= 12; ++seed) {
+        Rng r{static_cast<std::uint64_t>(seed) * 15485863ULL};
+        const int n = 5 + seed % 3;
+        const Data d = random_instance(r, n, seed % 2 == 0, seed % 3 == 0);
+        const ex::Instance I = build(d);
+        const Brute b = brute_force(d);
+        for (int s = 0; s < 5; ++s) {
+            const ex::Duals D = random_duals(r, n);
+            const Reference ref = reference(b, D);
+            ex::Options o;
+            o.dominance = false;
+            o.split = frac(r.uni(0, 128 * 7), 7);
+            o.negative_cap = 2;
+            const ex::Result res = ex::price(I, D, o);
+            ++t.checks;
+            std::set<std::vector<int>> seen;
+            bool ok = res.negatives.size() == static_cast<std::size_t>(std::min<long long>(2, ref.negatives)) && res.negative_count >= ref.negatives;
+            for (const auto &[route, rc] : res.negatives) {
+                auto it = ref.rc.find(route);
+                ok = ok && it != ref.rc.end() && it->second == rc && seen.insert(route).second;
+            }
+            if (!ok) t.fail("a split pass with a cap of 2 negative routes must return the first 2 distinct ones, exact, and count at least all of them");
+            capped += ref.negatives > 2;
+        }
+    }
+    std::cout << "split negative cap: " << capped << " settings with more negative routes than the cap\n";
     std::cout << "split limits: " << stopped << " stopped passes (" << by_label << " by labels, " << by_memory << " by memory, " << by_time << " by time)\n";
 }
 

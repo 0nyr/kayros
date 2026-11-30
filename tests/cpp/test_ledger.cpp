@@ -894,12 +894,27 @@ std::string token(const std::string &line, const std::string &key) {
 }
 
 void split_record_gates() {
-    long long runs = 0, certified = 0, split_closes = 0, verified = 0, altered = 0, removed_field = 0, tampered = 0;
+    long long runs = 0, certified = 0, split_closes = 0, verified = 0, altered = 0, removed_field = 0, tampered = 0, pass_checks = 0;
     for (int seed = 1; seed <= 24; ++seed) {
         Rng r{static_cast<std::uint64_t>(seed) * 2654435761ULL};
         const int n = 4 + seed % 4;
         const ex::InstanceData d = random_instance(r, n, seed % 3 != 0, seed % 2 == 0);
         const std::string tag = "split e2e seed " + std::to_string(seed);
+        // The ledger runs the pass that the close asks for. At a split time inside the departure interval the split pass creates crossing labels, and the forward pass creates none.
+        {
+            const Brute b = brute_force(d);
+            const auto worst = partition(b, b.routes, n, false);
+            ex::Ledger L(d, std::nullopt);
+            if (worst && L.offer(worst->second).accepted) {
+                const std::vector<Q> pi(n + 1, Q(0));
+                const Q T = canon((ex::Q(d.lo) + ex::Q(d.hi)) / 2);
+                const ex::CloseOutcome fwd = L.close(0, {}, pi, {}), spl = L.close(0, {}, pi, {}, {}, T);
+                expect(fwd.counters.crossing == 0 && fwd.counters.bw_created == 0, tag + " a close without split time ran the split pass");
+                expect(spl.counters.crossing > 0, tag + " a close with a split time inside the departure interval did not run the split pass (" + fwd.reason + ", " + spl.reason + ", T=" + T.get_str() + ", lo=" + std::to_string(d.lo) + ", hi=" + std::to_string(d.hi) + ")");
+                expect(fwd.delta == spl.delta && fwd.bound == spl.bound, tag + " the split pass gave another Delta or L than the forward pass");
+                ++pass_checks;
+            }
+        }
         const E2E fw = drive(d, std::nullopt, tag + " forward");
         // The split time varies by node: below the horizon, inside it at various fractions, at its end and beyond.
         const auto rule = [](int node) -> std::optional<Q> { return frac((node * 37) % 160 - 10, 1 + node % 3); };
@@ -938,11 +953,18 @@ void split_record_gates() {
                 expect(run_verifier(join(t), "split-tamper", &out) != 0, tag + " verifier accepted a split record with " + key + " set to '" + to + "'");
                 ++tampered;
             }
+            {  // a token after the split time
+                std::vector<std::string> t = L;
+                t[k] += " 1";
+                expect(run_verifier(join(t), "split-tamper", &out) != 0, tag + " verifier accepted a split record with a token after the split time");
+                ++tampered;
+            }
             break;  // 1 close per record for the altered and tampered copies
         }
     }
     std::cout << "split: " << runs << " runs, " << certified << " certified with the U of the forward closes, " << split_closes << " split closes, " << verified
-              << " records verified, " << altered << " records with an altered split time and " << removed_field << " without it verified, " << tampered << " tampered records\n";
+              << " records verified, " << altered << " records with an altered split time and " << removed_field << " without it verified, " << tampered << " tampered records, "
+              << pass_checks << " closes checked for the pass they ran\n";
 }
 
 }  // namespace
