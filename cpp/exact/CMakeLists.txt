@@ -7,7 +7,7 @@
 #   cmake -S cpp/exact -B build-exact -DMAMUTRouting_DIR="$(python -m mamut_routing_lib.cmake)"
 #   cmake --build build-exact --target kayros_exact_tests
 # kayros_exact_tests builds and runs the gates (tests/cpp/test_exact_pricing.cpp)
-# on the pass and the mutation check on 8 mutated copies of the pass, then the
+# on the pass and the mutation check on mutated copies of the pass and of its curve operations, then the
 # tests of the ledger (tests/cpp/test_ledger.cpp), which run the verifier
 # kayros_ledger_verify, and the mutation check on mutated copies of the ledger.
 cmake_minimum_required(VERSION 3.26)
@@ -74,6 +74,35 @@ kayros_exact_mutant(knapsack_term "if (l.U[x] || !(kval[x] > 0)) continue;" "con
 kayros_exact_mutant(two_cycle_term "(pred != 0 && S1[e] == pred) ? B2[e] : B1[e]" "B2[e]")
 kayros_exact_mutant(depot_predecessor "(pred != 0 && S1[e] == pred)" "(S1[e] == pred)")
 kayros_exact_mutant(two_cycle_recursion "(S1[e] == v ? B2[e] : B1[e])" "(S1[e] != v ? B2[e] : B1[e])")
+# Mutants of the split pass, caught by the gates of the split pass on the minimum.
+kayros_exact_mutant(join_disjointness "(F.V & Bl.V).any() || " "")
+kayros_exact_mutant(join_bound_travel "const Q base = a + I.mt[u * N + v];" "const Q base = a + I.mt[u * N + v] + 1;")
+kayros_exact_mutant(join_bound_cut_twice "min_duration(B[b].f) - B[b].p + B[b].cp, b}" "min_duration(B[b].f) - B[b].p + B[b].cp + B[b].cp, b}")
+kayros_exact_mutant(crossing_vertex "if (!C.f.empty()) store_crossing(std::move(C));" "if (!C.f.empty() && C.v != 1) store_crossing(std::move(C));")
+kayros_exact_mutant(backward_side "const Q lo = std::max(*T, I.low), hi = I.hend;" "const Q lo = I.low, hi = std::min(*T, I.hend);")
+kayros_exact_mutant(backward_set_inclusion "M.q > L.q || (M.U & ~L.U).any()" "M.q > L.q")
+
+# Mutants of the curve operations (curves.cpp), linked with the unmutated pass. The test built on a mutant exits 0 when a check of the curve operations against brute-force evaluation fails or a minimum differs.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${KAYROS_EXACT_DIR}/curves.cpp)
+file(READ ${KAYROS_EXACT_DIR}/curves.cpp KAYROS_CURVES_SOURCE)
+function(kayros_curves_mutant name from to)
+    string(FIND "${KAYROS_CURVES_SOURCE}" "${from}" first)
+    string(FIND "${KAYROS_CURVES_SOURCE}" "${from}" last REVERSE)
+    if(first EQUAL -1 OR NOT first EQUAL last)
+        message(FATAL_ERROR "curves mutant ${name}: the text to replace must occur exactly once in curves.cpp")
+    endif()
+    string(REPLACE "${from}" "${to}" mutated "${KAYROS_CURVES_SOURCE}")
+    set(source ${CMAKE_CURRENT_BINARY_DIR}/curves_mutant_${name}.cpp)
+    file(WRITE ${source} "${mutated}")
+    kayros_exact_library(kayros_exact_mutant_${name} ${KAYROS_EXACT_DIR}/exact_pricing.cpp ${source})
+    add_executable(kayros_exact_mutant_test_${name} EXCLUDE_FROM_ALL ${KAYROS_EXACT_TEST_SOURCE})
+    target_compile_definitions(kayros_exact_mutant_test_${name} PRIVATE KAYROS_EXACT_MUTANT_TEST)
+    target_link_libraries(kayros_exact_mutant_test_${name} PRIVATE kayros_exact_mutant_${name})
+    set(KAYROS_EXACT_TEST_RUNS ${KAYROS_EXACT_TEST_RUNS} COMMAND kayros_exact_mutant_test_${name} PARENT_SCOPE)
+    set(KAYROS_EXACT_MUTANTS ${KAYROS_EXACT_MUTANTS} ${name} PARENT_SCOPE)
+endfunction()
+# The special case of a 1-point outer map that keeps the earliest departure of a plateau, where the latest is needed.
+kayros_curves_mutant(compose_single_point "    MapArc arc(outer);" "    if (outer.size() == 1) {\n        Map r;\n        for (auto &k : inner) if (k.at == outer.front().x) r.push_back({k.x, outer.front().at, outer.front().at});\n        if (r.size() > 1) r.resize(1);\n        return r;\n    }\n    MapArc arc(outer);")
 
 # Verifier of a ledger record (criterion 6). It links kayros_exact only, whose
 # only dependency is MAMUTRouting::td_exact (the header and GMP). This directory

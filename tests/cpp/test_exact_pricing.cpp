@@ -5,13 +5,15 @@
 // G2  with dominance off and zero duals, the pass enumerates exactly the feasible
 //     routes of an independent brute force over all sequences, with equal costs.
 // G3  with dominance on, the minimum reduced cost equals that of the brute force, on random multipliers, cuts and forbidden arcs, and on 5 hand-made cases. When the completion bound dropped a label, the expected value is the minimum if it is negative and 0 otherwise (contract in exact_pricing.h). A second random block (bound gate) draws positive demands, a binding capacity, demands with a common divisor on some instances, and multipliers scaled so that the minimum is just below 0, at 0 or just above 0, which is where a completion bound that is too strong changes the minimum.
+// C   the curve operations of curves.h against a brute-force evaluation in rationals, at every knot, at midpoints and at the ends of the domains, on random maps with jumps and plateaus and on constructed ones.
+// S   the split pass on the settings of G3 (hand-made cases, random block, bound gate), at 7 split times per setting: 0, the horizon end, a value below the first knot of the ATFs, a knot of an arc, a window opening, a window closing and a random rational. The minimum must follow the same contract as G3, the best route must re-evaluate to a negative minimum, every negative route returned must be distinct with its exact reduced cost, and Delta must equal that of the forward pass. With dominance off, the split pass must find the minimum itself and, at zero multipliers, every feasible route with its duration as the least value it reports for that route.
 //
 // The brute force uses only the header (td::Arc, td::Customer, td::route_timing)
 // on the raw binary64 data. It shares no code with the pass.
 //
 // Exit code: 0 when every gate passes. Built against a mutated copy of the pass
-// (KAYROS_EXACT_MUTANT_TEST), it exits 0 only when a G3 minimum differs from the
-// brute force, i.e. when the gates catch the mutant, and 1 when the mutant survives.
+// (KAYROS_EXACT_MUTANT_TEST), it exits 0 only when a G3 or S result differs from the
+// brute force or a C check fails, i.e. when the gates catch the mutant, and 1 when the mutant survives.
 #include "exact/exact_pricing.h"
 
 #include <algorithm>
@@ -23,6 +25,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -210,6 +213,7 @@ ex::Duals random_duals(Rng &r, int n) {
 // ---------- bookkeeping ----------
 struct Tally {
     long long checks = 0, other_failures = 0, min_mismatches = 0;
+    long long curve_mismatches = 0;  // C checks that fail
     long long pruning_settings = 0, pruning_negative = 0, pruned_labels = 0;  // power of G3 on the completion bound
     void fail(const std::string &what) {
         ++other_failures;
@@ -599,6 +603,477 @@ void limit_gates(Tally &t) {
               << memory_stops << " passes stopped by memory\n";
 }
 
+// ---------- C: curve operations against brute-force evaluation ----------
+
+// Value of a map at z by a linear scan of its pieces, written apart from eval.
+Q bval(const ex::Map &f, const Q &z) {
+    for (std::size_t i = 0; i < f.size(); ++i) {
+        if (f[i].x == z) return f[i].at;
+        if (i + 1 < f.size() && f[i].x < z && z < f[i + 1].x) return f[i].right + (f[i + 1].at - f[i].right) * (z - f[i].x) / (f[i + 1].x - f[i].x);
+    }
+    throw std::logic_error("bval outside the domain");
+}
+
+// Right limit at z of a function h that is affine on (z, z + d], from 2 points inside.
+Q extrapolate(const std::function<Q(const Q &)> &h, const Q &z, const Q &d) {
+    const Q v1 = h(z + d / 4), v2 = h(z + d / 2);
+    return 2 * v1 - v2;
+}
+
+// Test points of [a, b] given its breakpoints: the breakpoints, the midpoints and the quarter points between consecutive ones.
+std::vector<Q> points(std::vector<Q> bp, const Q &a, const Q &b) {
+    bp.push_back(a), bp.push_back(b);
+    std::sort(bp.begin(), bp.end());
+    bp.erase(std::unique(bp.begin(), bp.end()), bp.end());
+    std::vector<Q> out;
+    for (std::size_t i = 0; i < bp.size(); ++i) {
+        if (bp[i] < a || bp[i] > b) continue;
+        out.push_back(bp[i]);
+        if (i + 1 < bp.size() && bp[i + 1] <= b) {
+            const Q d = bp[i + 1] - bp[i];
+            out.push_back(bp[i] + d / 4), out.push_back(bp[i] + d / 2), out.push_back(bp[i] + 3 * d / 4);
+        }
+    }
+    return out;
+}
+
+std::vector<Q> knots_x(const ex::Map &f) {
+    std::vector<Q> x;
+    for (const auto &k : f) x.push_back(k.x);
+    return x;
+}
+
+Q rq(Rng &r, int a, int b) { return frac(r.uni(4 * a, 4 * b), 4) + (r.coin(30) ? frac(r.uni(1, 6), 7) : Q(0)); }
+
+// A random map from x0 with 1 to 6 knots, values from y0, with jumps (right above at) and plateaus.
+ex::Map random_map(Rng &r, Q x, Q y, int max_knots) {
+    ex::Map f;
+    const int m = r.uni(1, max_knots);
+    for (int k = 0; k < m; ++k) {
+        if (k > 0) {
+            x += rq(r, 1, 6);
+            if (!r.coin(25)) y += rq(r, 0, 8);  // a plateau 1 time in 4
+        }
+        Q right = y;
+        if (k + 1 < m && r.coin(30)) right += rq(r, 1, 5);  // a jump
+        f.push_back({x, y, right});
+        y = right;
+    }
+    for (auto &k : f) k.x.canonicalize(), k.at.canonicalize(), k.right.canonicalize();
+    return f;
+}
+
+void curve_fail(Tally &t, const std::string &what) {
+    ++t.curve_mismatches;
+    if (t.curve_mismatches <= 10) std::cerr << "CURVE MISMATCH " << what << '\n';
+}
+
+// eval against bval and the extrapolated right limit.
+void eval_gates(Rng &r, Tally &t, long long &checks) {
+    for (int s = 0; s < 400; ++s) {
+        const ex::Map f = random_map(r, rq(r, -5, 5), rq(r, -5, 5), 6);
+        const auto kx = knots_x(f);
+        for (const Q &z : points(kx, f.front().x, f.back().x)) {
+            ++checks, ++t.checks;
+            if (ex::eval(f, z, false) != bval(f, z)) curve_fail(t, "eval value");
+            auto next = std::upper_bound(kx.begin(), kx.end(), z);
+            if (next == kx.end()) continue;
+            if (ex::eval(f, z, true) != extrapolate([&](const Q &y) -> Q { return bval(f, y); }, z, *next - z)) curve_fail(t, "eval right limit");
+        }
+    }
+}
+
+// restrict_lower_value: empty iff the last value is below T. Else, with x0 the new first x: below x0 the values and right limits of f are below T, at x0 the value or the right limit of f reaches T (or x0 is the last x), the new value at x0 is max(f(x0), T), and after x0 the map and its right limits are those of f.
+void restrict_lower_value_gates(Rng &r, Tally &t, long long &checks) {
+    for (int s = 0; s < 600; ++s) {
+        const ex::Map f = random_map(r, rq(r, -5, 5), rq(r, -5, 5), 6);
+        std::vector<Q> Ts{f.front().at - 1, f.back().at, f.back().at + Q(1, 3), (f.front().at + f.back().at) / 2};
+        for (const auto &k : f) Ts.push_back(k.at), Ts.push_back(k.right), Ts.push_back(k.at + Q(1, 7));
+        for (Q T : Ts) {
+            T.canonicalize();
+            ex::Map g = f;
+            ex::restrict_lower_value(g, T);
+            ++checks, ++t.checks;
+            if (f.back().at < T) {
+                if (!g.empty()) curve_fail(t, "restrict_lower_value must empty a map whose last value is below T");
+                continue;
+            }
+            if (g.empty() || g.back().x != f.back().x || g.back().at != f.back().at) { curve_fail(t, "restrict_lower_value domain end"); continue; }
+            const Q x0 = g.front().x;
+            if (x0 < f.front().x) { curve_fail(t, "restrict_lower_value domain start"); continue; }
+            auto right_f = [&](const Q &z) -> Q {
+                auto kx = knots_x(f);
+                auto next = std::upper_bound(kx.begin(), kx.end(), z);
+                return extrapolate([&](const Q &y) -> Q { return bval(f, y); }, z, *next - z);
+            };
+            for (const Q &z : points(knots_x(f), f.front().x, f.back().x)) {
+                if (z < x0) {
+                    if (bval(f, z) >= T || right_f(z) >= T) curve_fail(t, "restrict_lower_value cut a departure whose value reaches T");
+                } else if (z == x0) {
+                    if (bval(f, z) < T && z < f.back().x && right_f(z) < T) curve_fail(t, "restrict_lower_value starts where T is not reached");
+                    if (g.front().at != std::max(bval(f, z), T)) curve_fail(t, "restrict_lower_value value at the start");
+                } else if (bval(g, z) != bval(f, z)) curve_fail(t, "restrict_lower_value changed a value");
+            }
+            for (std::size_t i = 0; i + 1 < g.size(); ++i)
+                if (g[i].right != right_f(g[i].x)) curve_fail(t, "restrict_lower_value right limit");
+        }
+    }
+}
+
+// compose_maps: on its domain {x : inner(x) <= last x of outer}, value outer(inner(x)) and the right limits of that composition. A 1-point outer map and inner plateaus are drawn often.
+void check_compose(const ex::Map &inner, const ex::Map &outer, Tally &t, long long &checks) {
+    const ex::Map c = ex::compose_maps(inner, outer);
+    ++checks, ++t.checks;
+    const Q end = outer.back().x;
+    const auto ix = knots_x(inner);
+    // Brute domain: the inner test points whose value is at most end.
+    std::optional<Q> last;
+    for (const Q &z : points(ix, inner.front().x, inner.back().x))
+        if (bval(inner, z) <= end) last = z;
+    if (bval(inner, inner.front().x) > end) {
+        if (!c.empty()) curve_fail(t, "compose_maps must be empty when inner starts above the outer domain");
+        return;
+    }
+    if (c.empty() || c.front().x != inner.front().x || c.back().x < *last) { curve_fail(t, "compose_maps domain"); return; }
+    if (bval(inner, c.back().x) > end) curve_fail(t, "compose_maps domain beyond the outer domain");
+    for (const Q &z : points(ix, inner.front().x, inner.back().x))
+        if (z > c.back().x && bval(inner, z) <= end) curve_fail(t, "compose_maps lost a departure");
+    auto comp = [&](const Q &z) -> Q { return bval(outer, bval(inner, z)); };
+    auto cx = knots_x(c);
+    std::vector<Q> bp = cx;
+    for (const Q &z : ix) if (z <= c.back().x) bp.push_back(z);
+    for (const Q &z : points(bp, c.front().x, c.back().x))
+        if (bval(c, z) != comp(z)) curve_fail(t, "compose_maps value");
+    for (std::size_t i = 0; i + 1 < c.size(); ++i)
+        if (c[i].right != extrapolate(comp, c[i].x, c[i + 1].x - c[i].x)) curve_fail(t, "compose_maps right limit");
+}
+
+void compose_gates(Rng &r, Tally &t, long long &checks) {
+    // Constructed: a plateau of inner on a 1-point outer map. The composition is defined on the whole plateau and its least duration is at the latest departure.
+    const ex::Map plateau{{Q(0), Q(5), Q(5)}, {Q(3), Q(5), Q(5)}, {Q(7), Q(5), Q(5)}};
+    const ex::Map rising{{Q(0), Q(5), Q(5)}, {Q(4), Q(5), Q(5)}, {Q(6), Q(8), Q(8)}};
+    const ex::Map point{{Q(5), Q(9), Q(9)}};
+    const ex::Map c1 = ex::compose_maps(plateau, point), c2 = ex::compose_maps(rising, point);
+    checks += 2, t.checks += 2;
+    if (c1.empty() || c1.back().x != 7 || ex::min_duration(c1) != 2) curve_fail(t, "compose_maps on a 1-point outer map must keep the whole plateau (least duration 2 at departure 7)");
+    if (c2.empty() || c2.back().x != 4 || ex::min_duration(c2) != 5) curve_fail(t, "compose_maps on a 1-point outer map must keep the plateau up to 4 (least duration 5)");
+    check_compose(plateau, point, t, checks);
+    check_compose(rising, point, t, checks);
+    for (int s = 0; s < 1500; ++s) {
+        const Q ox = rq(r, 0, 10);
+        const ex::Map outer = random_map(r, ox, rq(r, 0, 10), s % 4 == 0 ? 1 : 6);
+        // inner values start in the outer domain and may leave it at the top
+        const Q oend = outer.back().x;
+        Q y0 = ox + (oend - ox) * frac(r.uni(0, 4), 4);
+        if (s % 4 == 0) y0 = ox;
+        ex::Map inner = random_map(r, rq(r, -5, 5), y0, 6);
+        check_compose(inner, outer, t, checks);
+    }
+}
+
+// value_dominated against a brute decision: the domain of M contains that of L, and M + c <= L at every test point of the domain of L and at the right limit at every breakpoint of either map but the last. c is drawn at the critical value, just above it and below it.
+void value_dominated_gates(Rng &r, Tally &t, long long &checks) {
+    for (int s = 0; s < 800; ++s) {
+        const Q x0 = rq(r, 0, 5);
+        const ex::Map L = random_map(r, x0, rq(r, 0, 10), 6);
+        ex::Map M = random_map(r, s % 5 == 0 ? Q(x0 + Q(1, 2)) : Q(x0 - frac(r.uni(0, 4), 4)), rq(r, 0, 10), 6);
+        if (s % 3 == 0) {  // M extended to the end of L, so that its domain often contains that of L
+            if (M.back().x < L.back().x) M.push_back({L.back().x, M.back().right + rq(r, 0, 3), Q(0)}), M.back().right = M.back().at;
+        }
+        const bool contains = M.front().x <= L.front().x && M.back().x >= L.back().x;
+        std::vector<Q> bp = knots_x(L);
+        for (const auto &k : M) if (L.front().x < k.x && k.x < L.back().x) bp.push_back(k.x);
+        std::sort(bp.begin(), bp.end());
+        bp.erase(std::unique(bp.begin(), bp.end()), bp.end());
+        std::optional<Q> crit;  // least L - M over the test points and right limits
+        auto lmin = [&](const Q &v) { if (!crit || v < *crit) crit = v; };
+        if (contains) {
+            for (const Q &z : points(bp, L.front().x, L.back().x)) lmin(bval(L, z) - bval(M, z));
+            for (std::size_t i = 0; i + 1 < bp.size(); ++i)
+                lmin(extrapolate([&](const Q &y) -> Q { return bval(L, y) - bval(M, y); }, bp[i], bp[i + 1] - bp[i]));
+        }
+        const Q base = crit ? *crit : Q(0);
+        for (Q c : {base, Q(base + Q(1, 1024)), Q(base - 1), Q(base + 3)}) {
+            c.canonicalize();
+            ++checks, ++t.checks;
+            const bool brute = contains && c <= base;
+            if (ex::value_dominated(L, M, c) != brute) {
+                std::string m = "value_dominated c=" + c.get_str() + " brute=" + std::to_string(brute) + " L:";
+                for (const auto &k : L) m += " (" + k.x.get_str() + "," + k.at.get_str() + "," + k.right.get_str() + ")";
+                m += " M:";
+                for (const auto &k : M) m += " (" + k.x.get_str() + "," + k.at.get_str() + "," + k.right.get_str() + ")";
+                curve_fail(t, m);
+            }
+        }
+    }
+}
+
+void curve_operation_gates(Tally &t) {
+    Rng r{20261201ULL};
+    long long ce = 0, cr = 0, cc = 0, cv = 0;
+    const long long before = t.curve_mismatches;
+    eval_gates(r, t, ce);
+    restrict_lower_value_gates(r, t, cr);
+    compose_gates(r, t, cc);
+    value_dominated_gates(r, t, cv);
+    std::cout << "curve operations: eval " << ce << ", restrict_lower_value " << cr << ", compose_maps " << cc << ", value_dominated " << cv
+              << " checks, " << t.curve_mismatches - before << " mismatches\n";
+}
+
+// ---------- S: the split pass ----------
+
+struct SplitTally {
+    long long passes = 0, bad = 0, settings = 0, bad_settings = 0, dropped = 0, join_pruned = 0, negative_min = 0, crossing = 0, backward = 0, pairs = 0;
+};
+
+std::optional<Q> delta_of(const std::optional<Q> &m) { return m ? std::optional<Q>(*m < 0 ? Q(-*m) : Q(0)) : std::nullopt; }
+
+// 7 split times for an instance: 0, the horizon end, a value below the first knot of the ATFs, a knot of an arc, a window opening, a window closing and a random rational.
+std::vector<Q> split_times(Rng &r, const Data &d) {
+    std::vector<Q> Ts{Q(0), Q(128), Q(-1)};
+    const ex::ArcInput &a = d.arcs[static_cast<std::size_t>(r.uni(0, static_cast<int>(d.arcs.size()) - 1))];
+    Ts.push_back(td::exact(a.xs[static_cast<std::size_t>(r.uni(0, static_cast<int>(a.xs.size()) - 1))]));
+    std::vector<const ex::CustomerInput *> win;
+    for (const auto &c : d.cust) if (c.window) win.push_back(&c);
+    if (!win.empty()) {
+        Ts.push_back(td::exact(win[static_cast<std::size_t>(r.uni(0, static_cast<int>(win.size()) - 1))]->window->first));
+        Ts.push_back(td::exact(win[static_cast<std::size_t>(r.uni(0, static_cast<int>(win.size()) - 1))]->window->second));
+    } else Ts.push_back(Q(64)), Ts.push_back(Q(96));
+    Ts.push_back(frac(r.uni(0, 128 * 97), 97));
+    return Ts;
+}
+
+// The split pass at each T on one setting. One no-dominance split pass at T = Ts[nodom] checks the minimum itself.
+void split_check(const std::string &tag, const ex::Instance &I, const Brute &b, const ex::Duals &D, const std::vector<Q> &Ts, std::size_t nodom, Tally &t, SplitTally &st) {
+    const Reference ref = reference(b, D);
+    const ex::Result fw = ex::price(I, D);
+    bool setting_bad = false;
+    ++st.settings;
+    auto mismatch = [&](const std::string &what) {
+        ++t.min_mismatches, ++st.bad, setting_bad = true;
+        if (st.bad <= 5) std::cerr << "SPLIT MISMATCH " << tag << ": " << what << '\n';
+    };
+    for (std::size_t k = 0; k < Ts.size(); ++k) {
+        const std::string at = " at T=" + Ts[k].get_str();
+        for (const bool dominance : {true, false}) {
+            if (!dominance && k != nodom) continue;
+            ex::Options o;
+            o.dominance = dominance;
+            o.split = Ts[k];
+            ex::Result r;
+            try {
+                r = ex::price(I, D, o);
+            } catch (const std::exception &e) {
+                mismatch(std::string("exception") + at + ": " + e.what());
+                continue;
+            }
+            ++t.checks, ++st.passes;
+            st.crossing += r.counters.crossing, st.backward += r.counters.bw_created, st.pairs += r.counters.join_pairs;
+            if (r.status != ex::Status::finished) { mismatch("not finished" + at); continue; }
+            const bool dropped = r.counters.pruned > 0 || r.counters.join_pruned > 0;
+            st.dropped += dropped, st.join_pruned += r.counters.join_pruned > 0;
+            if (!dominance && (dropped || r.negative_count != ref.negatives)) mismatch("a split pass without dominance must drop nothing and find every negative route" + at);
+            std::optional<Q> expected = ref.min;
+            if (dropped && (!expected || *expected > 0)) expected = Q(0);
+            if (r.min_rc != expected) { mismatch("min " + str(r.min_rc) + " expected " + str(expected) + at); continue; }
+            if (delta_of(r.min_rc) != delta_of(fw.min_rc) && r.min_rc && fw.min_rc) mismatch("Delta differs from the forward pass" + at);
+            if (r.min_rc && *r.min_rc < 0) {
+                ++st.negative_min;
+                auto it = ref.rc.find(r.best_route);
+                if (it == ref.rc.end() || it->second != *r.min_rc) mismatch("best route does not re-evaluate to the minimum" + at);
+            } else if (!dropped && r.min_rc) {
+                auto it = ref.rc.find(r.best_route);
+                if (it == ref.rc.end() || it->second != *r.min_rc) mismatch("best route does not re-evaluate to the minimum" + at);
+            }
+            std::set<std::vector<int>> seen;
+            for (const auto &[route, rc] : r.negatives) {
+                auto it = ref.rc.find(route);
+                if (it == ref.rc.end() || it->second != rc || !seen.insert(route).second) { mismatch("negative route wrong or repeated" + at); break; }
+            }
+        }
+    }
+    st.bad_settings += setting_bad;
+}
+
+// The split pass without dominance at zero multipliers reports every feasible route, and the least duration it reports for a route is the duration of that route.
+void split_enumeration(const std::string &tag, const ex::Instance &I, const Brute &b, int n, const Q &T, Tally &t, SplitTally &st) {
+    std::map<std::vector<int>, Q> seen;
+    ex::Options o;
+    o.dominance = false;
+    o.split = T;
+    o.on_route = [&](const std::vector<int> &p, const Q &dur, const Q &) {
+        auto it = seen.find(p);
+        if (it == seen.end() || dur < it->second) seen[p] = dur;
+    };
+    ex::Duals zero;
+    zero.pi.assign(n + 1, Q(0));
+    ++t.checks, ++st.passes;
+    try {
+        ex::price(I, zero, o);
+    } catch (const std::exception &e) {
+        ++t.min_mismatches, ++st.bad;
+        return;
+    }
+    if (seen != b.feasible) {
+        ++t.min_mismatches, ++st.bad;
+        if (st.bad <= 5) std::cerr << "SPLIT MISMATCH " << tag << " enumeration at T=" << T.get_str() << ": " << seen.size() << " routes, brute force " << b.feasible.size() << '\n';
+    }
+}
+
+void split_gates(Tally &t) {
+    // Hand-made cases: the 5 cases of G3 at their multipliers.
+    {
+        SplitTally st;
+        const std::vector<std::pair<Data, ex::Duals>> cases = [] {
+            std::vector<std::pair<Data, ex::Duals>> v;
+            ex::Duals D;
+            D.pi = {0, 0, 100, 100};
+            v.push_back({right_limit_case(), D});
+            D = {}, D.pi = {0, 0, 20, 0, 20}, D.cuts = {{1, 2, 3}}, D.sigma = {Q(-10)};
+            v.push_back({cut_penalty_case(), D});
+            D = {}, D.pi = {0, 1, 100};
+            v.push_back({set_inclusion_case(), D});
+            D = {}, D.pi = {0, 3, 0};
+            v.push_back({depot_predecessor_case(), D});
+            D = {}, D.pi = {0, 3, 5};
+            v.push_back({two_cycle_case(), D});
+            return v;
+        }();
+        int c = 0;
+        for (const auto &[d, D] : cases) {
+            const ex::Instance I = build(d);
+            const Brute b = brute_force(d);
+            std::vector<Q> Ts{Q(0), Q(100), Q(-1), Q(5), Q(6), Q(13), Q(2), Q(3), Q(11), Q(12), Q(21), Q(50)};
+            ++c;
+            split_check("split hand case " + std::to_string(c), I, b, D, Ts, static_cast<std::size_t>(c), t, st);
+        }
+        std::cout << "split hand-made: 5 cases, " << st.passes << " passes, " << st.bad << " mismatches on " << st.bad_settings << " cases\n";
+    }
+    // Random block: the instances of G3 with new multipliers, 10 settings per instance.
+    {
+        SplitTally st;
+        for (int seed = 1; seed <= 48; ++seed) {
+            Rng r{static_cast<std::uint64_t>(seed) * 1000003ULL};
+            const int n = 4 + seed % 4;
+            const Data d = random_instance(r, n, seed % 3 != 0, seed % 2 == 0);
+            const ex::Instance I = build(d);
+            const Brute b = brute_force(d);
+            Rng rs{static_cast<std::uint64_t>(seed) * 6700417ULL};
+            const std::vector<Q> Ts = split_times(rs, d);
+            const std::string tag = "split seed " + std::to_string(seed);
+            for (std::size_t k = 0; k < Ts.size(); ++k) split_enumeration(tag, I, b, n, Ts[k], t, st);
+            for (int s = 0; s < 10; ++s) split_check(tag + " setting " + std::to_string(s), I, b, random_duals(rs, n), Ts, static_cast<std::size_t>(s) % Ts.size(), t, st);
+        }
+        std::cout << "split random: 48 instances, " << st.settings << " settings, " << st.passes << " passes (" << st.crossing << " crossing labels, "
+                  << st.backward << " backward labels, " << st.pairs << " join pairs), dropped on " << st.dropped << " passes (join bound on " << st.join_pruned
+                  << "), " << st.negative_min << " negative minima, " << st.bad << " mismatches on " << st.bad_settings << " settings\n";
+    }
+    // Bound block: the instances of the bound gate (positive demands, binding capacity), multipliers scaled to the threshold as there.
+    {
+        SplitTally st;
+        for (int seed = 1; seed <= 96; ++seed) {
+            Rng r{static_cast<std::uint64_t>(seed) * 2654435761ULL};
+            const int n = 4 + seed % 4;
+            Data d = random_instance(r, n, seed % 3 != 0, seed % 2 == 0);
+            const long long factor = seed % 3 == 0 ? 2 + seed % 2 : 1;
+            long long total = 0, largest = 0;
+            for (ex::CustomerInput &c : d.cust) {
+                c.demand = factor * r.uni(1, 3);
+                total += c.demand, largest = std::max(largest, c.demand);
+                if (r.coin(30)) c.window.reset();
+            }
+            d.cap = std::max(largest, static_cast<long long>(r.uni(static_cast<int>(largest), static_cast<int>(std::max(largest, total - 1)))));
+            if (factor > 1 && r.coin(50)) d.cap += factor - 1;
+            const ex::Instance I = build(d);
+            const Brute b = brute_force(d);
+            Rng rs{static_cast<std::uint64_t>(seed) * 40503ULL};
+            const std::vector<Q> Ts = split_times(rs, d);
+            const std::string tag = "split bound seed " + std::to_string(seed);
+            for (int s = 0; s < 8; ++s) {
+                ex::Duals D = random_duals(rs, n);
+                if (s % 3 == 1)
+                    for (int v = 1; v <= n; ++v)
+                        if (rs.coin(70)) D.pi[v] = 0;
+                const std::array<Q, 4> eps{Q(1, 64), Q(1, 1024), Q(0), Q(-1, 64)};
+                scale_to_threshold(b, D, eps[s % 4]);
+                split_check(tag + " setting " + std::to_string(s), I, b, D, Ts, static_cast<std::size_t>(s) % Ts.size(), t, st);
+            }
+        }
+        std::cout << "split bound: 96 instances, " << st.settings << " settings, " << st.passes << " passes (" << st.crossing << " crossing labels, "
+                  << st.backward << " backward labels, " << st.pairs << " join pairs), dropped on " << st.dropped << " passes (join bound on " << st.join_pruned
+                  << "), " << st.negative_min << " negative minima, " << st.bad << " mismatches on " << st.bad_settings << " settings\n";
+    }
+}
+
+// A limit stops the split pass in either half or in the join: status unresolved, no minimum, the limit reported, and every negative route returned is genuine.
+void split_limit_gates(Tally &t) {
+    long long stopped = 0, by_label = 0, by_memory = 0, by_time = 0;
+    for (int seed = 1; seed <= 12; ++seed) {
+        Rng r{static_cast<std::uint64_t>(seed) * 104729ULL};
+        const int n = 5 + seed % 3;
+        const Data d = random_instance(r, n, seed % 2 == 0, seed % 3 == 0);
+        const ex::Instance I = build(d);
+        const Brute b = brute_force(d);
+        for (int s = 0; s < 10; ++s) {
+            const ex::Duals D = random_duals(r, n);
+            const Reference ref = reference(b, D);
+            for (const bool dominance : {true, false}) {
+                ex::Options o;
+                o.dominance = dominance;
+                o.split = frac(r.uni(0, 128 * 7), 7);
+                const ex::Result full = ex::price(I, D, o);
+                const long long labels = full.counters.created + full.counters.bw_created;
+                if (labels < 2) continue;
+                o.label_limit = r.uni(1, static_cast<int>(labels) - 1);
+                const ex::Result res = ex::price(I, D, o);
+                ++t.checks, ++stopped, ++by_label;
+                if (res.status != ex::Status::unresolved || res.min_rc || !res.best_route.empty() || res.stop != ex::Stop::label_limit)
+                    t.fail("a split pass stopped by its label limit must be unresolved without a minimum and report the label limit");
+                if (res.level < 1 || res.level > n + 1) t.fail("a stopped split pass must report a level from 1 to n + 1");
+                for (const auto &[route, rc] : res.negatives) {
+                    auto it = ref.rc.find(route);
+                    if (it == ref.rc.end() || it->second != rc) t.fail("a stopped split pass returned a wrong negative route");
+                }
+            }
+        }
+    }
+    // Memory and time limits read in the backward half or the join: on instances without windows or loads, a split pass without dominance at T = 0 creates its labels in the backward half.
+    for (int seed = 1; seed <= 12; ++seed) {
+        Rng r{static_cast<std::uint64_t>(seed) * 7919ULL};
+        const int n = 6 + seed % 2;
+        Data d = random_instance(r, n, seed % 2 == 0, seed % 3 == 0);
+        d.cap = n, d.lo = 0, d.hi = 128, d.close.reset();
+        for (ex::CustomerInput &c : d.cust) c.window.reset(), c.demand = 0;
+        const ex::Instance I = build(d);
+        const ex::Duals D = random_duals(r, n);
+        ex::Options o;
+        o.dominance = false;
+        o.split = Q(0);
+        const ex::Result free = ex::price(I, D, o);
+        o.memory_limit = 1LL << 62;
+        const ex::Result high = ex::price(I, D, o);
+        ++t.checks;
+        if (high.status != free.status || high.min_rc != free.min_rc || high.counters.bw_created != free.counters.bw_created)
+            t.fail("a memory limit that does not trip changed the split pass");
+        if (free.counters.bw_created < 256) continue;
+        o.memory_limit = 1;
+        const ex::Result res = ex::price(I, D, o);
+        ++by_memory, ++stopped;
+        if (res.status != ex::Status::unresolved || res.min_rc || res.stop != ex::Stop::memory_limit || res.counters.bw_created != 256)
+            t.fail("a split pass stopped by its memory limit must be unresolved without a minimum, at its 256th backward label");
+        ex::Options timed;
+        timed.dominance = false;
+        timed.split = Q(0);
+        timed.time_limit = 1e-12;
+        const ex::Result late = ex::price(I, D, timed);
+        ++by_time, ++stopped;
+        if (late.status != ex::Status::unresolved || late.min_rc || late.stop != ex::Stop::time_limit || late.counters.bw_created != 256)
+            t.fail("a split pass stopped by its time limit must be unresolved without a minimum, at its 256th backward label");
+    }
+    if (by_memory == 0) t.fail("no split pass reached 256 backward labels, the limits of the backward half were never read");
+    std::cout << "split limits: " << stopped << " stopped passes (" << by_label << " by labels, " << by_memory << " by memory, " << by_time << " by time)\n";
+}
+
 }  // namespace
 
 int main() {
@@ -617,18 +1092,27 @@ int main() {
         random_gates(t);
         std::cout << "random minimum mismatches: " << t.min_mismatches - before << '\n';
         bound_gates(t);
+        std::cout << "forward-pass gates: " << t.checks << " checks, " << t.other_failures << " other failures, " << t.min_mismatches << " minimum mismatches\n";
+        curve_operation_gates(t);
+        before = t.min_mismatches;
+        split_gates(t);
+        std::cout << "split minimum mismatches: " << t.min_mismatches - before << '\n';
+#ifndef KAYROS_EXACT_MUTANT_TEST
+        split_limit_gates(t);
+#endif
     } catch (const std::exception &e) {
         std::cerr << "exception: " << e.what() << '\n';
         return 3;
     }
     std::cout << "pruning: labels dropped on " << t.pruning_settings << " G3 settings (" << t.pruned_labels << " labels), "
               << t.pruning_negative << " of them with a negative minimum\n";
-    std::cout << t.checks << " checks, " << t.other_failures << " other failures, " << t.min_mismatches << " minimum mismatches\n";
+    std::cout << t.checks << " checks, " << t.other_failures << " other failures, " << t.min_mismatches << " minimum mismatches, " << t.curve_mismatches << " curve mismatches\n";
 #ifdef KAYROS_EXACT_MUTANT_TEST
-    if (t.other_failures == 0 && t.min_mismatches > 0) { std::cout << "mutant caught\n"; return 0; }
-    std::cout << (t.min_mismatches == 0 ? "MUTANT SURVIVED\n" : "unexpected failures besides the minimum\n");
-    return t.min_mismatches == 0 ? 1 : 2;
+    const long long caught = t.min_mismatches + t.curve_mismatches;
+    if (t.other_failures == 0 && caught > 0) { std::cout << "mutant caught\n"; return 0; }
+    std::cout << (caught == 0 ? "MUTANT SURVIVED\n" : "unexpected failures besides the minimum\n");
+    return caught == 0 ? 1 : 2;
 #else
-    return t.other_failures == 0 && t.min_mismatches == 0 ? 0 : 1;
+    return t.other_failures == 0 && t.min_mismatches == 0 && t.curve_mismatches == 0 ? 0 : 1;
 #endif
 }

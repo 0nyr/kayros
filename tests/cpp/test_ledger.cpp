@@ -13,6 +13,7 @@
 //      kappa, the comparison L >= U and the forbidden arcs of the right child.
 // REC  exact text forms, record round trip through the verifier program, and
 //      tampered records that the verifier must refuse.
+// SPL  E2E runs whose closes use the split pass at a split time that varies by node. They certify the same U, their records carry the split times and pass the verifier, a record with the split time of a close changed to another value or removed still passes (any split time gives the same Delta), and a record with a changed Delta or L, or a malformed split time, is refused.
 //
 // The brute force uses only the header (td::Arc, td::Customer, td::route_timing),
 // and the routes of a node are selected by a predicate on the route written from
@@ -279,7 +280,8 @@ struct E2E {
     Q U;
 };
 
-E2E drive(const ex::InstanceData &d, std::optional<int> fleet, const std::string &tag) {
+E2E drive(const ex::InstanceData &d, std::optional<int> fleet, const std::string &tag,
+          const std::function<std::optional<Q>(int)> &split = {}) {
     E2E out;
     const Brute b = brute_force(d);
     const int n = b.n;
@@ -313,8 +315,10 @@ E2E drive(const ex::InstanceData &d, std::optional<int> fleet, const std::string
             if (!covered[v]) pi[v] = *L.U();
         const Reference ref = reference(R, n, kappa, pi, {}, {});
         const Q U = *L.U();
-        const ex::CloseOutcome c = L.close(id, {}, pi, {});
-        expect(c.delta == ref.delta && c.bound == ref.bound, tag + " close: delta or L differs from the reference");
+        const ex::CloseOutcome c = L.close(id, {}, pi, {}, {}, split ? split(id) : std::nullopt);
+        // With split closes, a node without route gives no Delta, or Delta 0 when the pass dropped a label or a pair (contract of the pass).
+        const bool no_route_dropped = split && !ref.delta && c.delta == Q(0) && c.removed;
+        expect((c.delta == ref.delta && c.bound == ref.bound) || no_route_dropped, tag + " close: delta or L differs from the reference");
         expect(c.removed == (!ref.bound || *ref.bound >= U), tag + " close verdict");
         if (c.removed) continue;
         // Not removed. If the routes of the node are disjoint and cover every customer,
@@ -873,6 +877,74 @@ void record_gates(const std::string &prune_record, const std::string &cut_record
     std::cout << "record: " << doubles << " binary64 round trips, verifier on 2 records, 14 + 4 tampered records\n";
 }
 
+// The value of the token that follows key in a record line, replaced by to. False when key is absent.
+bool set_token(std::string &line, const std::string &key, const std::string &to) {
+    const std::size_t at = line.find(" " + key + " ");
+    if (at == std::string::npos) return false;
+    const std::size_t from = at + key.size() + 2, end = line.find(' ', from);
+    line.replace(from, end == std::string::npos ? std::string::npos : end - from, to);
+    return true;
+}
+
+std::string token(const std::string &line, const std::string &key) {
+    const std::size_t at = line.find(" " + key + " ");
+    if (at == std::string::npos) return "";
+    const std::size_t from = at + key.size() + 2, end = line.find(' ', from);
+    return line.substr(from, end == std::string::npos ? std::string::npos : end - from);
+}
+
+void split_record_gates() {
+    long long runs = 0, certified = 0, split_closes = 0, verified = 0, altered = 0, removed_field = 0, tampered = 0;
+    for (int seed = 1; seed <= 24; ++seed) {
+        Rng r{static_cast<std::uint64_t>(seed) * 2654435761ULL};
+        const int n = 4 + seed % 4;
+        const ex::InstanceData d = random_instance(r, n, seed % 3 != 0, seed % 2 == 0);
+        const std::string tag = "split e2e seed " + std::to_string(seed);
+        const E2E fw = drive(d, std::nullopt, tag + " forward");
+        // The split time varies by node: below the horizon, inside it at various fractions, at its end and beyond.
+        const auto rule = [](int node) -> std::optional<Q> { return frac((node * 37) % 160 - 10, 1 + node % 3); };
+        const E2E e = drive(d, std::nullopt, tag, rule);
+        ++runs;
+        expect(e.certified == fw.certified && (!e.certified || e.U == fw.U), tag + " split closes certified another U than forward closes");
+        if (!e.certified) continue;
+        ++certified;
+        std::string out;
+        expect(run_verifier(e.record, "split", &out) == 0 && out.rfind("certified U=" + e.U.get_str() + " ", 0) == 0, tag + " verifier refused a split record: " + out);
+        ++verified;
+        const std::vector<std::string> L = lines(e.record);
+        for (std::size_t k = 0; k < L.size(); ++k) {
+            if (L[k].rfind("close node ", 0) != 0) continue;
+            expect(L[k].find(" split ") != std::string::npos, tag + " close line without its split time");
+            ++split_closes;
+            if (token(L[k], "delta") == "none") continue;  // with no route the kind of line depends on what the pass dropped, so on T
+            for (const std::string to : {"0", "-7/3", "1000000", "64"}) {
+                std::vector<std::string> t = L;
+                set_token(t[k], "split", to);
+                expect(run_verifier(join(t), "split-alt", &out) == 0, tag + " record refused after the split time of a close was changed to " + to + ": " + out);
+                ++altered;
+            }
+            {
+                std::vector<std::string> t = L;
+                t[k] = t[k].substr(0, t[k].find(" split "));
+                expect(run_verifier(join(t), "split-none", &out) == 0, tag + " record refused after the split time of a close was removed: " + out);
+                ++removed_field;
+            }
+            const Q delta = ex::parse_rational(token(L[k], "delta")), bound = ex::parse_rational(token(L[k], "L"));
+            for (const auto &[key, to] : std::vector<std::pair<std::string, std::string>>{
+                     {"delta", canon(delta + Q(1, 2)).get_str()}, {"L", canon(bound - 1).get_str()}, {"L", canon(bound + Q(1, 3)).get_str()},
+                     {"split", "2/4"}, {"split", "x"}, {"split", ""}}) {
+                std::vector<std::string> t = L;
+                set_token(t[k], key, to);
+                expect(run_verifier(join(t), "split-tamper", &out) != 0, tag + " verifier accepted a split record with " + key + " set to '" + to + "'");
+                ++tampered;
+            }
+            break;  // 1 close per record for the altered and tampered copies
+        }
+    }
+    std::cout << "split: " << runs << " runs, " << certified << " certified with the U of the forward closes, " << split_closes << " split closes, " << verified
+              << " records verified, " << altered << " records with an altered split time and " << removed_field << " without it verified, " << tampered << " tampered records\n";
+}
+
 }  // namespace
 
 int main() {
@@ -881,7 +953,8 @@ int main() {
         {"hand", [&] { hand_gates(&prune_record, &cut_record); }},
         {"record", [&] { record_gates(prune_record, cut_record); }},
         {"bound", bound_gates},
-        {"e2e", e2e_gates}};
+        {"e2e", e2e_gates},
+        {"split", split_record_gates}};
     for (const auto &[name, f] : groups) {
         try {
             f();
