@@ -7,6 +7,7 @@ import pytest
 from mamut_routing_lib.enums import ObjectiveFunction
 from mamut_routing_lib.td import compute_solution_cost, load_td_instance
 
+from kayros import _bpc
 from kayros.exact import ExactResult, solve_exact
 from conftest import family_instances
 
@@ -117,6 +118,22 @@ def test_instance_refused_by_the_exact_layer_fails_before_the_search(instance_pa
     with pytest.raises(ValueError, match=expected):
         solve_exact(loaded, time_limit=120, on_incumbent=lambda event, routes: events.append(event))
     assert events == []
+
+
+@pytest.mark.parametrize("instance_path", RIFKI, ids=["Rifki-1"])
+def test_fleet_limit_zero_is_refused_and_not_read_as_unlimited(instance_path):
+    # The library accepts num_vehicles = 0. The payload passes it through, and the exact layer refuses K < 1 before the search, so 0 is never read as an unlimited fleet (-1).
+    loaded = load_td_instance(instance_path)
+    loaded.instance.num_vehicles = 0
+    assert _bpc.to_lera_payload(loaded)["mamut_raw"]["num_vehicles"] == 0
+    expected = (
+        r"^the exact layer refuses this instance \(fleet limit below 1\)\. "
+        r"The fleet limit K is 0, and it must be at least 1\. No search was run"
+    )
+    with pytest.raises(ValueError, match=expected):
+        solve_exact(loaded, time_limit=120)
+    loaded.instance.num_vehicles = None
+    assert _bpc.to_lera_payload(loaded)["mamut_raw"]["num_vehicles"] == -1
 
 
 @pytest.mark.parametrize("instance_path", RIFKI, ids=["Rifki-1"])

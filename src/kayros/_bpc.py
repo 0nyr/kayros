@@ -95,6 +95,15 @@ def _has_stepwise_atfs(loaded: LoadedTDInstance) -> bool:
     )
 
 
+def _fleet_limit(instance: Any) -> int:
+    """The fleet limit K for the bridge, -1 when the instance has none (num_vehicles None).
+
+    K = 0 passes through, so that the exact layer refuses it with its own message instead of reading it as no limit.
+    """
+    fleet = getattr(instance, "num_vehicles", None)
+    return -1 if fleet is None else int(fleet)
+
+
 def to_lera_payload(loaded: LoadedTDInstance) -> dict[str, Any]:
     """Build the normalized instance JSON consumed by the ``_lera`` bridge."""
     instance = loaded.instance
@@ -143,7 +152,7 @@ def to_lera_payload(loaded: LoadedTDInstance) -> dict[str, Any]:
     # exact evaluation gets the untouched ATF breakpoints verbatim.
     mamut_raw = {
         "num_customers": n,
-        "num_vehicles": int(getattr(instance, "num_vehicles", -1) or -1),
+        "num_vehicles": _fleet_limit(instance),
         "vehicle_capacity": int(instance.vehicle_capacity),
         "horizon": [float(atfs.horizon[0]), float(atfs.horizon[1])],
         "has_time_windows": tws is not None,
@@ -165,7 +174,7 @@ def to_lera_payload(loaded: LoadedTDInstance) -> dict[str, Any]:
         "nb_vertices": nv,
         "start_depot": 0,
         "end_depot": n + 1,
-        "nb_vehicles": int(getattr(instance, "num_vehicles", -1) or -1),
+        "nb_vehicles": _fleet_limit(instance),
         "vehicle_capacity": float(instance.vehicle_capacity),
         "horizon": horizon,
         "time_windows": time_windows,
