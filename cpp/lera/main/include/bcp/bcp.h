@@ -103,10 +103,13 @@ public:
 	// Closes run per pass, nodes removed by a close per pass, the forward passes stopped and followed by a split pass, and the pass of the last close that finished at the root ("" before any).
 	int forward_closes = 0, split_closes = 0, removed_by_forward = 0, removed_by_split = 0, split_fallbacks = 0;
 	std::string root_pass;
-	// The last exact pass that a limit stopped: the limit, the pass ("forward" or "split"), the number of customers of the labels being created at the stop, the labels created and those dropped by the completion bound, and its seconds.
+	// The message of the first close that threw an exception, "" if none. Such a close ends the run without claim (reason close_exception).
+	std::string close_exception;
+	// The last exact pass that a limit stopped: the limit, the pass ("forward" or "split"), the part that was running ("forward", "backward" or "join"), the number of customers of the labels being created at the stop, the labels created and those dropped by the completion bound, and its seconds.
 	struct StoppedPass {
 		std::string reason;
 		std::string pass;
+		std::string phase;
 		int level = 0;
 		long long created = 0, pruned = 0;
 		double seconds = 0;

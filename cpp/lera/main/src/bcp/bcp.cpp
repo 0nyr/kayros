@@ -14,6 +14,7 @@
 #include "bcp/exact_wiring.h"
 
 #include <chrono>
+#include <exception>
 #include <cmath>
 #include <climits>
 #include <set>
@@ -27,6 +28,18 @@ namespace solver
 namespace
 {
 // The name of the limit, as the termination reason of the run spells it.
+string phase_name(kayros::exact::Phase p)
+{
+	switch (p)
+	{
+		case kayros::exact::Phase::forward: return "forward";
+		case kayros::exact::Phase::backward: return "backward";
+		case kayros::exact::Phase::join: return "join";
+		case kayros::exact::Phase::none: break;
+	}
+	return "none";
+}
+
 string stop_name(kayros::exact::Stop s)
 {
 	switch (s)
@@ -511,15 +524,23 @@ BCP::Exit BCP::ExactLoop(Node* node, CGExecutionLog& cg_log, bool at_pop)
 		// (ii) and (iii) The exact pass of the ledger and its verdict.
 		const double remaining = deadline.Remaining().Amount(DurationUnit::Seconds);
 		if (remaining <= 0) return time_stop();
-		// The pass gets the memory limit of the run (the resident bytes of the process, as MemoryMonitor reads them) and its time: the forward pass the cap or the remaining time, whichever is less, the split pass the remaining time. The search gives the pass no label limit.
+		// The pass gets the memory limit of the run (the resident bytes of the process, as MemoryMonitor reads them). The forward pass gets the cap or the remaining time, whichever is less, and the split pass the remaining time. The search gives the pass no label limit.
 		const int64_t memory = std::max<int64_t>(0, MemoryMonitor::LimitBytes());
 		const bool forward_first = exact_forward_cap > 0;
 		const bool capped = forward_first && exact_forward_cap < remaining;
 		double pass_s = 0;
+		// A close that throws (a broken precondition inside the exact layer) leaves the node open and ends the run without claim, with the message in close_exception.
+		bool threw = false;
 		auto run_close = [&](bool split, double seconds) {
 			const auto t1 = clock::now();
-			auto c = ledger->close(node->ledger_id, mult.cuts, mult.pi, mult.sigma, {0, seconds, memory},
-				split ? std::optional<kayros::exact::Q>(kayros::exact::Q(node->split_time)) : std::nullopt);
+			kayros::exact::CloseOutcome c;
+			try {
+				c = ledger->close(node->ledger_id, mult.cuts, mult.pi, mult.sigma, {0, seconds, memory},
+					split ? std::optional<kayros::exact::Q>(kayros::exact::Q(node->split_time)) : std::nullopt);
+			} catch (const std::exception& e) {
+				threw = true;
+				if (close_exception.empty()) close_exception = std::string(split ? "split" : "forward") + " pass: " + e.what();
+			}
 			pass_s = std::chrono::duration<double>(clock::now() - t1).count();
 			visit.exact_pass_s += pass_s;
 			exact_pass_time += pass_s;
@@ -528,12 +549,13 @@ BCP::Exit BCP::ExactLoop(Node* node, CGExecutionLog& cg_log, bool at_pop)
 			return c;
 		};
 		auto note_stop = [&](const kayros::exact::CloseOutcome& c, const char* pass) {
-			stopped_pass = StoppedPass{stop_name(c.stop), pass, c.level, c.counters.created, c.counters.pruned, pass_s};
+			stopped_pass = StoppedPass{stop_name(c.stop), pass, phase_name(c.phase), c.level, c.counters.created, c.counters.pruned, pass_s};
 			clog << "Exact " << pass << " pass stopped by " << stopped_pass->reason << ": level " << c.level << ", created " << c.counters.created
 				<< ", pruned " << c.counters.pruned << ", " << pass_s << " s" << endl;
 		};
 		bool split = !forward_first;
 		auto close = run_close(split, capped ? exact_forward_cap : remaining);
+		if (threw) return stop("close_exception");
 		using kayros::exact::Stop;
 		// A forward pass stopped by its cap, by memory or by a label limit gives way to the split pass, once its memory is released.
 		if (!split && !close.removed && !close.delta && close.stop != Stop::none && (close.stop != Stop::time_limit || capped))
@@ -548,6 +570,7 @@ BCP::Exit BCP::ExactLoop(Node* node, CGExecutionLog& cg_log, bool at_pop)
 			if (left <= 0) return time_stop();
 			split = true;
 			close = run_close(true, left);
+			if (threw) return stop("close_exception");
 		}
 		++visit.rounds;
 		if (!stored) ++closes_at_processing;

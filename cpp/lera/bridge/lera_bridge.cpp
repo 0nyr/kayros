@@ -616,10 +616,10 @@ std::string solve_exact_json(const std::string& payload, const SolveParams& para
             {"ledger_arcs_master_only", bcp.ledger_arcs_master_only},
             {"forward_closes", bcp.forward_closes}, {"split_closes", bcp.split_closes},
             {"removed_by_forward", bcp.removed_by_forward}, {"removed_by_split", bcp.removed_by_split},
-            {"split_fallbacks", bcp.split_fallbacks}, {"root_pass", bcp.root_pass},
+            {"split_fallbacks", bcp.split_fallbacks}, {"root_pass", bcp.root_pass}, {"close_exception", bcp.close_exception},
             {"visits", visits}};
         if (bcp.stopped_pass)
-            result["exact_layer"]["stopped_pass"] = {{"reason", bcp.stopped_pass->reason}, {"pass", bcp.stopped_pass->pass}, {"level", bcp.stopped_pass->level},
+            result["exact_layer"]["stopped_pass"] = {{"reason", bcp.stopped_pass->reason}, {"pass", bcp.stopped_pass->pass}, {"phase", bcp.stopped_pass->phase}, {"level", bcp.stopped_pass->level},
                 {"created", bcp.stopped_pass->created}, {"pruned", bcp.stopped_pass->pruned}, {"seconds", bcp.stopped_pass->seconds}};
     }
     result["incumbents"] = incumbents;
