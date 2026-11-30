@@ -9,6 +9,7 @@
 #include <deque>
 #include <limits>
 #include <numeric>
+#include <set>
 #include <stdexcept>
 #include <string>
 
@@ -89,15 +90,6 @@ Instance::Instance(long long capacity, double lo, double hi, std::optional<doubl
 }
 
 namespace {
-
-// Value of a nonempty curve at z in its domain: attained value, or right limit when right is set.
-Q eval(const Map &f, const Q &z, bool right) {
-    auto it = std::upper_bound(f.begin(), f.end(), z, [](const Q &x, const td::Knot &k) { return x < k.x; });
-    const td::Knot &k = *(it - 1);
-    if (k.x == z) return right ? k.right : k.at;
-    const td::Knot &k1 = *it;
-    return k.right + (k1.at - k.right) * (z - k.x) / (k1.x - k.x);
-}
 
 void check_strict(const Map &f) {
     for (std::size_t i = 1; i < f.size(); ++i)
@@ -181,9 +173,16 @@ struct Pricer {
     Q kdepot;
     std::vector<int> S1;
     long long gq = 0, Rq = 0;
+    // Split pass. T is the split time. Crossing labels are stored in L and indexed by vertex in cbucket. Backward labels are stored in B, their parent being a backward label or -1 for the end depot, and indexed by vertex in bbucket. negative holds the negative routes found, which the split pass can find several times.
+    std::optional<Q> T;
+    std::vector<std::vector<int>> cbucket, bbucket;
+    std::deque<Label> B;
+    std::set<std::vector<int>> negative;
 
     Pricer(const Instance &I, const Duals &d, const Options &o)
-        : I(I), opt(o), pi(d.pi), cuts(d.cuts), forbid((I.n + 1) * (I.n + 1), false), bucket(I.n + 1), cuts_of(I.n + 1) {
+        : I(I), opt(o), pi(d.pi), cuts(d.cuts), forbid((I.n + 1) * (I.n + 1), false), bucket(I.n + 1), cuts_of(I.n + 1),
+          T(o.split), cbucket(I.n + 1), bbucket(I.n + 1) {
+        if (T) T->canonicalize();
         if (pi.size() != static_cast<std::size_t>(I.n + 1)) throw std::invalid_argument("pi must have n+1 entries");
         for (Q &x : pi) x.canonicalize();  // GMP compares canonical rationals only
         if (d.sigma.size() != cuts.size()) throw std::invalid_argument("one sigma per cut");
@@ -309,14 +308,20 @@ struct Pricer {
         }
     }
 
+    // The term pen of Claim 7: the cut multipliers of the cuts that M has met once and L has not met exactly once.
+    Q penalty(const Label &M, const Label &L) const {
+        Q pen = 0;
+        for (std::size_t c = 0; c < cuts.size(); ++c)
+            if (M.cnt[c] == 1 && L.cnt[c] != 1) pen += w[c];
+        return pen;
+    }
+
     // Claim 7: M dominates L.
     bool dominates(const Label &M, const Label &L) {
         ++res.counters.dom_tests;
         if ((M.U & ~L.U).any() || M.q > L.q) return false;
         if (M.f.front().at > L.f.front().at) return false;  // necessary for (c) at the first x of L
-        Q pen = 0;
-        for (std::size_t c = 0; c < cuts.size(); ++c)
-            if (M.cnt[c] == 1 && L.cnt[c] != 1) pen += w[c];
+        const Q pen = penalty(M, L);
         const Q delta = (L.p - L.cp) - (M.p - M.cp - pen);
         if (shadow_rejects(L.s, M.s, down(delta))) { ++res.counters.shadow_rejections; return false; }
         return curve_dominated(L.f, M.f, delta, &res.counters.dom_scans);
@@ -328,13 +333,31 @@ struct Pricer {
         if (!extend_curve(I, f, L[id].v, 0)) return;
         ++res.counters.completed;
         const Q dur = min_duration(f);
-        const Q rc = dur - L[id].p + L[id].cp;
-        if (!res.min_rc || rc < *res.min_rc) res.min_rc = rc, res.best_route = path(id);
-        if (rc < 0) {
-            ++res.negative_count;
-            if (res.negatives.size() < opt.negative_cap) res.negatives.push_back({path(id), rc});
+        record(path(id), dur, dur - L[id].p + L[id].cp);
+    }
+
+    // Exact reduced cost of a feasible route over all its departures.
+    Q reduced_cost(const std::vector<int> &route) const {
+        const std::optional<Q> dur = path_duration(I, route);
+        if (!dur) throw std::logic_error("a route found by the split pass is infeasible");
+        Q rc = *dur;
+        for (int v : route) rc -= pi[v];
+        for (std::size_t c = 0; c < cuts.size(); ++c) {
+            int hits = 0;
+            for (int v : route) hits += v == cuts[c][0] || v == cuts[c][1] || v == cuts[c][2];
+            if (hits >= 2) rc += w[c];
         }
-        if (opt.on_route) opt.on_route(path(id), dur, rc);
+        return rc;
+    }
+
+    // A route with its duration and reduced cost. In the forward pass these are exact and each route comes once. In the split pass they are at least those of the route, the route may come several times, and a negative route is kept once, with its exact reduced cost.
+    void record(const std::vector<int> &route, const Q &dur, const Q &rc) {
+        if (!res.min_rc || rc < *res.min_rc) res.min_rc = rc, res.best_route = route;
+        if (rc < 0 && (!T || negative.insert(route).second)) {
+            ++res.negative_count;
+            if (res.negatives.size() < opt.negative_cap) res.negatives.push_back({route, T ? reduced_cost(route) : rc});
+        }
+        if (opt.on_route) opt.on_route(route, dur, rc);
     }
 
     bool stop(Stop s) {
@@ -359,9 +382,10 @@ struct Pricer {
         root.cnt.assign(cuts.size(), 0);
         root.f = initial_curve(I);
         if (root.f.empty()) return;
+        if (T && !split(root)) return;  // no departure up to T, so only the crossing depot label remains
         L.push_back(std::move(root));
         std::vector<std::vector<int>> level(I.n + 2);
-        level[0].push_back(0);
+        level[0].push_back(static_cast<int>(L.size()) - 1);  // 0, or 1 after the crossing depot label
         Counters &st = res.counters;
         for (int k = 0; k <= I.n && !limit_hit; ++k) {
             res.level = k + 1;
@@ -386,6 +410,7 @@ struct Pricer {
                     set_unreachable(N);
                     // Dropped before any dominance test and before it is stored (completion bound).
                     if (opt.dominance && bound(N) >= 0) { ++st.pruned; if (limits()) break; continue; }
+                    if (T && !split(N)) { if (limits()) break; continue; }
                     if (opt.dominance) {
                         N.s = shadow(N.f);
                         bool out = false;
@@ -409,6 +434,162 @@ struct Pricer {
                 if (!opt.dominance && L[id].v != 0) Map().swap(L[id].f);  // no later test reads it
             }
         }
+    }
+
+    // Split pass. The departures of l whose ready time is at least T form a crossing label, which is stored by store_crossing. l keeps the departures whose ready time is at most T. Returns false when l keeps none. A departure whose ready time is exactly T, or which jumps over T, is in both parts.
+    bool split(Label &l) {
+        Label C = l;
+        restrict_lower_value(C.f, *T);
+        if (!C.f.empty()) store_crossing(std::move(C));
+        td::restrict_upper(l.f, *T);
+        return !l.f.empty();
+    }
+
+    // Stores a crossing label unless a crossing label stored at its vertex dominates it, discards the crossing labels that it dominates (Claim 7), and completes it to the end depot.
+    void store_crossing(Label &&C) {
+        ++res.counters.crossing;
+        std::vector<int> &K = cbucket[C.v];
+        if (opt.dominance) {
+            C.s = shadow(C.f);
+            for (int s : K)
+                if (L[s].alive && dominates(L[s], C)) { ++res.counters.dominated; return; }
+            std::size_t keep = 0;
+            for (int s : K) {
+                if (!L[s].alive) continue;
+                if (dominates(C, L[s])) { L[s].alive = false, Map().swap(L[s].f), L[s].s = {}, ++res.counters.dominated; continue; }
+                K[keep++] = s;
+            }
+            K.resize(keep);
+        }
+        K.push_back(static_cast<int>(L.size()));
+        L.push_back(std::move(C));
+        if (L.back().v != 0) complete(static_cast<int>(L.size()) - 1);
+    }
+
+    // Limits of the backward half and of the join, read as in the forward half: the label limit counts the labels of both halves, and time and memory are read when count is a multiple of mask + 1.
+    bool limits_split(long long count, long long mask) {
+        if (opt.label_limit > 0 && res.counters.created + res.counters.bw_created >= opt.label_limit) return stop(Stop::label_limit);
+        if ((count & mask) == 0 && opt.time_limit > 0 && elapsed() > opt.time_limit) return stop(Stop::time_limit);
+        if ((count & mask) == 0 && opt.memory_limit > 0 && resident_bytes() >= opt.memory_limit) return stop(Stop::memory_limit);
+        return false;
+    }
+
+    // The map from the arrival time at u to the arrival time at t, on the arrival times of id, in the order of the leg code: visit u, restrict to the horizon end, compose the arc (u, t), and apply the depot close when t is the end depot.
+    bool backward_leg(const Map &id, int u, int t, Map &g) const {
+        g = id;
+        I.cust[u]->visit(g);
+        if (!g.empty()) td::restrict_upper(g, I.hend);
+        if (g.empty()) return false;
+        g = td::compose(g, *I.a(u, t));
+        if (t == 0 && I.close) td::restrict_upper(g, *I.close);
+        return !g.empty();
+    }
+
+    // Backward labels M and L at the same customer. Every prefix that completes L to a route of the node completes M to one of reduced cost at most that of the first, when U_M is within U_L, q_M <= q_L, and M(a) + (M.cp + pen - M.p) <= L(a) + (L.p - L.cp) on the domain of L, which the domain of M must contain.
+    bool backward_dominates(const Label &M, const Label &L) {
+        ++res.counters.dom_tests;
+        if (M.q > L.q || (M.U & ~L.U).any()) return false;
+        return value_dominated(L.f, M.f, (M.cp + penalty(M, L) - M.p) - (L.cp - L.p));
+    }
+
+    // Backward half of the split pass, by levels of increasing number of customers. A label at u extends the label of its successor t, or the end depot (parent -1), by the leg (u, t). Its map is defined on the arrival times at u from max(T, lower bound of the departure) to the horizon end. An arrival after the horizon end leaves u after it, so none is lost.
+    void backward() {
+        const Q lo = std::max(*T, I.low), hi = I.hend;
+        if (hi < lo) return;
+        Map id{{lo, lo, lo}};
+        if (hi > lo) id.push_back({hi, hi, hi});
+        std::vector<std::vector<int>> level(I.n + 1);
+        level[0].push_back(-1);
+        Counters &st = res.counters;
+        for (int k = 0; k < I.n && !limit_hit; ++k) {
+            res.level = k + 1;
+            for (std::size_t li = 0; li < level[k].size() && !limit_hit; ++li) {
+                const int pid = level[k][li];
+                if (pid >= 0 && !B[pid].alive) continue;
+                const int t = pid < 0 ? 0 : B[pid].v;
+                for (int u = 1; u <= I.n; ++u) {
+                    const Label *P = pid < 0 ? nullptr : &B[pid];
+                    const long long q = P ? P->q : 0;
+                    if ((P && P->V[u]) || q + I.dem[u] > I.cap || !allowed(u, t)) continue;
+                    Label N;
+                    if (!backward_leg(id, u, t, N.f)) continue;
+                    if (P && (N.f = compose_maps(N.f, P->f)).empty()) continue;
+                    N.v = u, N.parent = pid, N.nvis = k + 1, N.q = q + I.dem[u];
+                    if (P) N.V = P->V, N.p = P->p, N.cp = P->cp, N.cnt = P->cnt;
+                    else N.p = 0, N.cp = 0, N.cnt.assign(cuts.size(), 0);
+                    N.V[u] = true, N.p += pi[u];
+                    for (int c : cuts_of[u])
+                        if (N.cnt[c] < 2 && ++N.cnt[c] == 2) N.cp += w[c];
+                    // Claim 8 by the capacity alone: no prefix of the label visits a customer that does not fit.
+                    N.U = N.V;
+                    for (int x = 1; x <= I.n; ++x)
+                        if (!N.V[x] && N.q + I.dem[x] > I.cap) N.U[x] = true;
+                    ++st.bw_created;
+                    std::vector<int> &K = bbucket[u];
+                    if (opt.dominance) {
+                        bool out = false;
+                        for (int s : K)
+                            if (B[s].alive && backward_dominates(B[s], N)) { out = true; break; }
+                        if (out) { ++st.bw_dominated; if (limits_split(st.bw_created, 255)) break; continue; }
+                        std::size_t keep = 0;
+                        for (int s : K) {
+                            if (!B[s].alive) continue;
+                            if (backward_dominates(N, B[s])) { B[s].alive = false, Map().swap(B[s].f), ++st.bw_dominated; continue; }
+                            K[keep++] = s;
+                        }
+                        K.resize(keep);
+                    }
+                    K.push_back(static_cast<int>(B.size()));
+                    level[k + 1].push_back(static_cast<int>(B.size()));
+                    B.push_back(std::move(N));
+                    if (limits_split(st.bw_created, 255)) break;
+                }
+            }
+        }
+    }
+
+    // Join of the split pass: every crossing label F at u with every backward label at a successor v of u, on disjoint customer sets within the capacity. With dominance on, the scan of the backward labels at v, by increasing key, stops at the first one with (min_duration - p + cp of F) + mt(u, v) + key >= 0. Every later pair has the same bound, and its reduced cost is at least that bound: the duration splits into the 3 parts, and since the sides are disjoint and a cut has 3 customers, no cut is paid by both sides, so the penalty of the pair is at least F.cp + cp of the backward label.
+    void join() {
+        const int N = I.n + 1;
+        std::vector<std::vector<std::pair<Q, int>>> sorted(N);
+        for (int v = 1; v <= I.n; ++v) {
+            for (int b : bbucket[v])
+                if (B[b].alive) sorted[v].push_back({min_duration(B[b].f) - B[b].p + B[b].cp, b});
+            std::sort(sorted[v].begin(), sorted[v].end(), [](const auto &x, const auto &y) { return x.first < y.first || (x.first == y.first && x.second < y.second); });
+        }
+        Counters &st = res.counters;
+        for (int u = 0; u <= I.n && !limit_hit; ++u)
+            for (int fid : cbucket[u]) {
+                if (!L[fid].alive) continue;
+                const Label &F = L[fid];
+                Map g = F.f;
+                td::restrict_upper(g, I.hend);
+                if (g.empty()) continue;
+                const Q a = min_duration(F.f) - F.p + F.cp;
+                const std::vector<int> pre = path(fid);
+                for (int v = 1; v <= I.n && !limit_hit; ++v) {
+                    if (F.V[v] || !allowed(u, v)) continue;
+                    const Q base = a + I.mt[u * N + v];
+                    std::optional<Map> arrival;  // at v, composed on the first pair that needs it
+                    for (const auto &[key, b] : sorted[v]) {
+                        ++st.join_pairs;
+                        if (limits_split(st.join_pairs, 4095)) break;
+                        if (opt.dominance && base + key >= 0) { ++st.join_pruned; break; }
+                        const Label &Bl = B[b];
+                        if ((F.V & Bl.V).any() || Bl.q > I.cap - F.q) continue;
+                        if (!arrival) arrival = td::compose(g, *I.a(u, v));
+                        const Map r = compose_maps(*arrival, Bl.f);
+                        if (r.empty()) continue;
+                        Q cp = 0;
+                        for (std::size_t c = 0; c < cuts.size(); ++c)
+                            if (F.cnt[c] + Bl.cnt[c] >= 2) cp += w[c];
+                        std::vector<int> route = pre;
+                        for (int x = b; x >= 0; x = B[x].parent) route.push_back(B[x].v);
+                        const Q dur = min_duration(r);
+                        record(route, dur, dur - F.p - Bl.p + cp);
+                    }
+                }
+            }
     }
 };
 
@@ -496,6 +677,8 @@ long long resident_bytes() {
 Result price(const Instance &instance, const Duals &duals, const Options &options) {
     Pricer P(instance, duals, options);
     P.run();
+    if (P.T && !P.limit_hit && P.res.counters.crossing > 0) P.backward();
+    if (P.T && !P.limit_hit && P.res.counters.crossing > 0) P.join();
     P.res.seconds = P.elapsed();
     if (P.limit_hit) {
         P.res.status = Status::unresolved;
@@ -503,7 +686,7 @@ Result price(const Instance &instance, const Duals &duals, const Options &option
         P.res.best_route.clear();
     } else {
         P.res.level = 0;
-        if (P.res.counters.pruned > 0 && (!P.res.min_rc || *P.res.min_rc > 0)) {
+        if ((P.res.counters.pruned > 0 || P.res.counters.join_pruned > 0) && (!P.res.min_rc || *P.res.min_rc > 0)) {
             P.res.min_rc = Q(0);  // a dropped label may lead to the minimum, which is then at least 0
             P.res.best_route.clear();
         }

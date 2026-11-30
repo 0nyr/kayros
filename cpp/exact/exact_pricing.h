@@ -8,7 +8,11 @@
 // Write m for the exact minimum reduced cost over all feasible routes that respect the capacity and use no forbidden arc. When the pass ends with status finished and dropped no label, min_rc is m, or none when there is no such route. When it dropped a label, min_rc is m if m is negative, and 0 otherwise (also when there is no such route), so max(0, -min_rc) is exact in both cases. Every negative route returned is genuine, with its exact reduced cost. For every feasible route r of negative reduced cost, the pass completes a route of reduced cost at most that of r, and best_route attains m when m is negative. The set of negative routes returned can differ from that of a pass without dropping, and the list keeps the first negative_cap of them, as before. When a limit stops the pass, the status is unresolved and no minimum is returned. The negative routes found so far are still returned with their exact reduced costs, since each of them is a genuine route.
 //
 // Demands and the capacity must be nonnegative (the Instance refuses them otherwise), since the completion bound counts loads as a knapsack. The Instance also refuses a demand above LLONG_MAX - capacity, so that a load plus a demand cannot overflow.
+//
+// Split pass (Options.split set to a rational T). The forward half is the pass above, except that each new label is split after its completion bound: the departures whose ready time is at most T stay in the label, which is stored, dominated and extended as above, and the departures whose ready time is at least T form a crossing label, which is completed to the end depot and never extended. Crossing labels are dominated among themselves only, by the rule of the forward pass. The depot label is split the same way. The backward half builds labels from the end depot. A backward label at a customer v holds a sequence of customers that starts at v and ends at the end depot, and the map from the arrival time at v, from max(T, departure lower bound) to the horizon end, to the arrival time at the end depot. Backward labels are dominated among themselves, never dropped by a bound. The join pairs each crossing label at u with the backward labels at each successor v of u. A pair is skipped when the 2 sides share a customer or exceed the capacity together. With dominance on, the backward labels at v are scanned by increasing min_duration - p + cp, and the scan stops at the first pair whose lower bound (that value plus the same value of the crossing label plus the least travel time of the arc (u, v)) is at least 0. The contract above holds for the split pass for every rational T, with "dropped" meaning a label dropped by the completion bound or a scan stopped by the bound of the join. Every computation of the split pass is the cost of a feasible route on a part of its departures, so the same route can be found several times, at a reduced cost at least its own. The negative routes returned are distinct, each with its exact reduced cost, and on_route sees each computation, so that the least duration it receives for a route is the duration of that route when dominance is off. Without Options.split, the pass is the forward pass alone and its results are those of the pass without the split.
 #pragma once
+
+#include "exact/curves.h"
 
 #include <mamut_routing_lib/td_exact.hpp>
 
@@ -88,8 +92,10 @@ struct Options {
     // the pass, which then returns no minimum, so it never changes a minimum.
     long long memory_limit = 0;
     std::size_t negative_cap = 10000;
-    // Called on every completed route: customers, exact duration, exact reduced cost.
+    // Called on every completed route: customers, exact duration, exact reduced cost. In the split pass, on every computation, with the duration and the reduced cost on the part of the departures that it covers.
     std::function<void(const std::vector<int> &, const Q &, const Q &)> on_route;
+    // The split time T of the split pass, any rational. None gives the forward pass.
+    std::optional<Q> split;
 };
 
 struct Counters {
@@ -97,6 +103,8 @@ struct Counters {
     long long shadow_rejections = 0;  // dominance tests rejected by the binary64 shadow
     long long pruned = 0;             // labels dropped by the completion bound, counted in created
     std::size_t max_knots = 0;
+    // Split pass only: crossing labels created, backward labels created and dominated, pairs of the join examined (each pair read in a scan, the one that stops it included), and scans of the join stopped by its bound.
+    long long crossing = 0, bw_created = 0, bw_dominated = 0, join_pairs = 0, join_pruned = 0;
 };
 
 enum class Status { finished, unresolved };
@@ -107,7 +115,7 @@ enum class Stop { none, label_limit, time_limit, memory_limit };
 struct Result {
     Status status = Status::finished;
     Stop stop = Stop::none;   // set exactly when status is unresolved
-    int level = 0;            // when unresolved, the number of customers of the labels being created at the stop, else 0
+    int level = 0;            // when unresolved, the number of customers of the labels being created at the stop (forward or backward), else 0
     std::optional<Q> min_rc;  // set only when finished and some route exists
     std::vector<int> best_route;
     long long negative_count = 0;
