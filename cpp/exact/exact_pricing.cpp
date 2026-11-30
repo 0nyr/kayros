@@ -1,6 +1,4 @@
-// Exact pricing pass, port of the reviewed s139 prototype
-// (tdvrptw-workspace src/experiments/s139_exact_pricer/exact_pricer.cpp).
-// The algorithm is unchanged. See exact_pricing.h for the contract.
+// Exact pricing pass of the Kayros exact layer. See exact_pricing.h for the contract.
 #include "exact/exact_pricing.h"
 
 #include <algorithm>
@@ -9,6 +7,7 @@
 #include <cstdio>
 #include <deque>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 
@@ -23,6 +22,10 @@ Instance::Instance(long long capacity, double lo, double hi, std::optional<doubl
     : n(static_cast<int>(customers.size())), cap(capacity) {
     if (n < 1 || n > max_customers) throw std::invalid_argument("customer count out of range for the exact pass");
     if (arcs.empty()) throw std::invalid_argument("no arc");
+    // The completion bound of the pass counts loads as a knapsack, which needs nonnegative weights.
+    if (capacity < 0) throw std::invalid_argument("negative capacity");
+    for (const CustomerInput &c : customers)
+        if (c.demand < 0) throw std::invalid_argument("negative demand");
     const int N = n + 1;
     dem.assign(N, 0);
     cust.resize(N), has_win.assign(N, false), win_close.resize(N), service.resize(N);
@@ -35,7 +38,8 @@ Instance::Instance(long long capacity, double lo, double hi, std::optional<doubl
         service[v] = td::exact(c.service);
     }
     arc.resize(N * N);
-    std::vector<Q> m(N * N);
+    mt.assign(N * N, Q(0));
+    std::vector<Q> &m = mt;
     for (const ArcInput &e : arcs) {
         if (e.from < 0 || e.from > n || e.to < 0 || e.to > n || e.from == e.to)
             throw std::invalid_argument("arc out of range");
@@ -168,6 +172,16 @@ struct Pricer {
     Result res;
     bool limit_hit = false;
     std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    // Tables of the completion bound, built once per pass in rationals from the multipliers and the
+    // allowed arcs. kval[x] = pi_x - (least travel into x) - s_x and kdepot = least travel from a
+    // customer into the end depot. When every demand is positive, with gq their gcd, B1, S1 and B2 are
+    // indexed by (vertex v, remaining capacity / gq): B1 bounds every path from v to the end depot
+    // without a 2-cycle, S1 is the first successor of the value B1, and B2 bounds those of these paths
+    // whose first successor is not S1. gq = 0 when the tables are not built.
+    std::vector<Q> kval, B1, B2;
+    Q kdepot;
+    std::vector<int> S1;
+    long long gq = 0, Rq = 0;
 
     Pricer(const Instance &I, const Duals &d, const Options &o)
         : I(I), opt(o), pi(d.pi), cuts(d.cuts), forbid((I.n + 1) * (I.n + 1), false), bucket(I.n + 1), cuts_of(I.n + 1) {
@@ -189,6 +203,98 @@ struct Pricer {
             if (i < 0 || i > I.n || j < 0 || j > I.n || i == j) throw std::invalid_argument("forbidden arc out of range");
             forbid[i * (I.n + 1) + j] = true;
         }
+        if (o.dominance) build_bounds();
+    }
+
+    bool allowed(int i, int j) const { return i != j && I.a(i, j) && !forbid[i * (I.n + 1) + j]; }
+
+    static Q integer(long long v) {
+        static_assert(sizeof(long) == sizeof(long long), "mpq_class takes a long");
+        return Q(static_cast<long>(v));
+    }
+
+    // The value of a path T = (t_1, ..., t_k) followed by the end depot, from a vertex v, is the sum of
+    // mt over its legs plus the sum of s_t - pi_t over its customers. A table entry is at most the value
+    // of every path that it covers. An entry that covers no path is 0, which bounds the empty set.
+    void build_bounds() {
+        const int n = I.n, N = n + 1;
+        kval.assign(N, Q(0));
+        bool have = false;
+        for (int i = 1; i <= n; ++i)
+            if (allowed(i, 0) && (!have || I.mt[i * N] < kdepot)) kdepot = I.mt[i * N], have = true;
+        for (int x = 1; x <= n; ++x) {
+            bool h = false;
+            Q in;
+            for (int i = 0; i <= n; ++i)
+                if (allowed(i, x) && (!h || I.mt[i * N + x] < in)) in = I.mt[i * N + x], h = true;
+            if (h) kval[x] = pi[x] - in - I.service[x];
+        }
+        long long g = 0;
+        for (int x = 1; x <= n; ++x) {
+            if (I.dem[x] == 0) return;  // the recursion below needs positive demands
+            g = std::gcd(g, I.dem[x]);
+        }
+        // Every load is a multiple of g, so the remaining capacity counts in units of g.
+        const long long R = I.cap / g;
+        if (R + 1 > (1 << 20) / N) return;  // tables too large: the knapsack term only
+        gq = g, Rq = R;
+        B1.assign(N * (R + 1), Q(0)), B2 = B1, S1.assign(N * (R + 1), -1);
+        // By increasing r. A successor x of demand d >= 1 unit reads the entries of r - d, already final.
+        for (long long r = 0; r <= R; ++r)
+            for (int v = 1; v <= n; ++v) {
+                std::optional<Q> b1, b2;
+                int s1 = -1;
+                // Each successor is offered once, so b2 is the least value of a successor other than s1.
+                auto offer = [&](const Q &c, int succ) {
+                    if (!b1 || c < *b1) b2 = b1, b1 = c, s1 = succ;
+                    else if (!b2 || c < *b2) b2 = c;
+                };
+                if (allowed(v, 0)) offer(I.mt[v * N], 0);
+                for (int x = 1; x <= n; ++x) {
+                    const long long d = I.dem[x] / g;
+                    if (!allowed(v, x) || d > r) continue;
+                    const std::size_t e = x * (R + 1) + (r - d);
+                    // The path continues from x without returning to v.
+                    offer(I.mt[v * N + x] + I.service[x] - pi[x] + (S1[e] == v ? B2[e] : B1[e]), x);
+                }
+                const std::size_t e = v * (R + 1) + r;
+                if (b1) B1[e] = *b1, S1[e] = s1;
+                B2[e] = b2 ? *b2 : B1[e];  // without a second successor, B2 covers no path
+            }
+    }
+
+    // A lower bound of the reduced cost of every completion T of l to the end depot. The duration of
+    // l.T is at least min_duration(f_l) + the value of T without its duals (travel >= mt, waiting >= 0),
+    // and the cut penalties that T adds are >= 0. The knapsack term counts each customer outside U_l at
+    // most once, by the Lagrangian bound of the fractional knapsack, valid for any lambda >= 0, so the
+    // binary64 order of the items only chooses lambda. The table term also excludes 2-cycles.
+    Q bound(const Label &l) const {
+        const Q base = min_duration(l.f) - l.p + l.cp;
+        const long long rem = I.cap - l.q;
+        std::vector<std::pair<double, int>> items;
+        Q gain = 0, lambda = 0;
+        for (int x = 1; x <= I.n; ++x) {
+            if (l.U[x] || !(kval[x] > 0)) continue;
+            if (I.dem[x] == 0) gain += kval[x];
+            else items.push_back({kval[x].get_d() / static_cast<double>(I.dem[x]), x});
+        }
+        std::sort(items.begin(), items.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+        long long used = 0;
+        for (const auto &[ratio, x] : items) {
+            if (used + I.dem[x] > rem) { lambda = kval[x] / integer(I.dem[x]); break; }
+            used += I.dem[x];
+        }
+        for (const auto &[ratio, x] : items) {
+            const Q t = kval[x] - lambda * integer(I.dem[x]);
+            if (t > 0) gain += t;
+        }
+        Q b = kdepot - gain - lambda * integer(rem);
+        if (gq > 0) {
+            const std::size_t e = l.v * (Rq + 1) + rem / gq;
+            const int pred = L[l.parent].v;  // visited, so not the first customer of T. 0 is the start depot
+            b = std::max(b, (pred != 0 && S1[e] == pred) ? B2[e] : B1[e]);
+        }
+        return base + b;
     }
 
     double elapsed() const { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); }
@@ -265,6 +371,7 @@ struct Pricer {
         level[0].push_back(0);
         Counters &st = res.counters;
         for (int k = 0; k <= I.n && !limit_hit; ++k) {
+            res.level = k + 1;
             for (std::size_t li = 0; li < level[k].size() && !limit_hit; ++li) {
                 const int id = level[k][li];
                 if (!L[id].alive) continue;
@@ -284,6 +391,8 @@ struct Pricer {
                     ++st.created;
                     st.max_knots = std::max(st.max_knots, N.f.size());
                     set_unreachable(N);
+                    // Dropped before any dominance test and before it is stored (completion bound).
+                    if (opt.dominance && bound(N) >= 0) { ++st.pruned; if (limits()) break; continue; }
                     if (opt.dominance) {
                         N.s = shadow(N.f);
                         bool out = false;
@@ -399,6 +508,12 @@ Result price(const Instance &instance, const Duals &duals, const Options &option
         P.res.status = Status::unresolved;
         P.res.min_rc.reset();
         P.res.best_route.clear();
+    } else {
+        P.res.level = 0;
+        if (P.res.counters.pruned > 0 && (!P.res.min_rc || *P.res.min_rc > 0)) {
+            P.res.min_rc = Q(0);  // a dropped label may lead to the minimum, which is then at least 0
+            P.res.best_route.clear();
+        }
     }
     return std::move(P.res);
 }

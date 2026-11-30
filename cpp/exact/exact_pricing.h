@@ -3,11 +3,24 @@
 // the curves of the exact header of MAMUT-routing-lib (td_exact.hpp), with
 // full dominance on whole labels. No binary64 value takes part in a decision.
 //
-// When the pass ends with status finished, min_rc is the exact minimum reduced
-// cost over all feasible routes that respect the capacity and use no forbidden
-// arc. When a limit stops it, the status is unresolved and no minimum is
+// With dominance on, a label is dropped when it is created, before any dominance
+// test and before it is stored, if a lower bound of the reduced cost of every
+// completion of the label to the end depot is at least 0 (completion bound).
+// Write m for the exact minimum reduced cost over all feasible routes that
+// respect the capacity and use no forbidden arc, or none when there is no such
+// route. When the pass ends with status finished and dropped no label, min_rc
+// is m. When it dropped a label, min_rc is m if m is negative, and 0 otherwise
+// (also when there is no such route), so max(0, -min_rc) is exact in both
+// cases. min_rc is none only when no label was dropped and no route exists.
+// Every negative route returned is genuine, with its exact reduced cost, and
+// when m is negative a route of reduced cost m is found, but the set of
+// negative routes returned can differ from that of a pass without dropping.
+// When a limit stops the pass, the status is unresolved and no minimum is
 // returned. The negative routes found so far are still returned with their
 // exact reduced costs, since each of them is a genuine route.
+//
+// Demands and the capacity must be nonnegative (the Instance refuses them
+// otherwise), since the completion bound counts loads as a knapsack.
 #pragma once
 
 #include <mamut_routing_lib/td_exact.hpp>
@@ -57,9 +70,11 @@ struct Instance {
     std::vector<std::optional<td::Arc>> arc;        // (n+1)^2, index i*(n+1)+j, j = 0 is the end depot
     std::vector<bool> reach;                        // (n+1)^2, a path from v to w exists
     std::vector<Q> dmin;                            // (n+1)^2, Claim 8 lower bound d(v, w) where reach holds
+    std::vector<Q> mt;                              // (n+1)^2, least arrival - departure over the knots of the arc, 0 without arc
 
     // customers[k] is customer k+1. Throws std::invalid_argument on input the
-    // profile refuses (non-FIFO knots, inverted window) and on unequal horizons.
+    // profile refuses (non-FIFO knots, inverted window), on unequal horizons and
+    // on a negative demand or capacity.
     Instance(long long capacity, double lo, double hi, std::optional<double> depot_close,
              const std::vector<CustomerInput> &customers, const std::vector<ArcInput> &arcs);
 
@@ -95,6 +110,7 @@ struct Options {
 struct Counters {
     long long created = 0, dominated = 0, extended = 0, completed = 0, dom_tests = 0, dom_scans = 0, empty = 0;
     long long shadow_rejections = 0;  // dominance tests rejected by the binary64 shadow
+    long long pruned = 0;             // labels dropped by the completion bound, counted in created
     std::size_t max_knots = 0;
 };
 
@@ -106,6 +122,7 @@ enum class Stop { none, label_limit, time_limit, memory_limit };
 struct Result {
     Status status = Status::finished;
     Stop stop = Stop::none;   // set exactly when status is unresolved
+    int level = 0;            // when unresolved, the number of customers of the labels being created at the stop, else 0
     std::optional<Q> min_rc;  // set only when finished and some route exists
     std::vector<int> best_route;
     long long negative_count = 0;

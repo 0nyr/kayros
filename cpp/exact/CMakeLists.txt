@@ -7,7 +7,7 @@
 #   cmake -S cpp/exact -B build-exact -DMAMUTRouting_DIR="$(python -m mamut_routing_lib.cmake)"
 #   cmake --build build-exact --target kayros_exact_tests
 # kayros_exact_tests builds and runs the gates (tests/cpp/test_exact_pricing.cpp)
-# on the pass and the mutation check on 3 mutated copies of the pass, then the
+# on the pass and the mutation check on 8 mutated copies of the pass, then the
 # tests of the ledger (tests/cpp/test_ledger.cpp), which run the verifier
 # kayros_ledger_verify, and the mutation check on mutated copies of the ledger.
 cmake_minimum_required(VERSION 3.26)
@@ -68,6 +68,14 @@ endfunction()
 kayros_exact_mutant(cut_penalty "pen += w[c];" "{}")
 kayros_exact_mutant(set_inclusion "(M.U & ~L.U).any() || " "")
 kayros_exact_mutant(right_limit "if (k + 1 < bp.size() && G(bp[k], true) > eval(f, bp[k], true)) return false;" "")
+# Mutants of the completion bound. Each makes the bound larger than the least reduced cost of some
+# completion. A mutant that only weakens the bound (always B1 for example) is sound, and no gate on the
+# minimum can catch it.
+kayros_exact_mutant(completion_bound "return base + b;" "return base;")
+kayros_exact_mutant(knapsack_term "if (l.U[x] || !(kval[x] > 0)) continue;" "continue;")
+kayros_exact_mutant(two_cycle_term "(pred != 0 && S1[e] == pred) ? B2[e] : B1[e]" "B2[e]")
+kayros_exact_mutant(depot_predecessor "(pred != 0 && S1[e] == pred)" "(S1[e] == pred)")
+kayros_exact_mutant(two_cycle_recursion "(S1[e] == v ? B2[e] : B1[e])" "(S1[e] != v ? B2[e] : B1[e])")
 
 # Verifier of a ledger record (criterion 6). It links kayros_exact only, whose
 # only dependency is MAMUTRouting::td_exact (the header and GMP). This directory

@@ -5,7 +5,13 @@
 // G2  with dominance off and zero duals, the pass enumerates exactly the feasible
 //     routes of an independent brute force over all sequences, with equal costs.
 // G3  with dominance on, the minimum reduced cost equals that of the brute force,
-//     on random multipliers, cuts and forbidden arcs, and on 3 hand-made cases.
+//     on random multipliers, cuts and forbidden arcs, and on 5 hand-made cases.
+//     When the completion bound dropped a label, the expected value is the
+//     minimum if it is negative and 0 otherwise (contract in exact_pricing.h).
+//     A second random block (bound gate) draws positive demands, a binding
+//     capacity, demands with a common divisor on some instances, and multipliers
+//     scaled so that the minimum is just below 0, at 0 or just above 0, which is
+//     where a completion bound that is too strong changes the minimum.
 //
 // The brute force uses only the header (td::Arc, td::Customer, td::route_timing)
 // on the raw binary64 data. It shares no code with the pass.
@@ -210,6 +216,7 @@ ex::Duals random_duals(Rng &r, int n) {
 // ---------- bookkeeping ----------
 struct Tally {
     long long checks = 0, other_failures = 0, min_mismatches = 0;
+    long long pruning_settings = 0, pruning_negative = 0, pruned_labels = 0;  // power of G3 on the completion bound
     void fail(const std::string &what) {
         ++other_failures;
         if (other_failures <= 20) std::cerr << "FAIL " << what << '\n';
@@ -230,9 +237,15 @@ void g3(const std::string &tag, const ex::Instance &I, const Brute &b, const ex:
     const ex::Result rd = ex::price(I, D);
     ++t.checks;
     if (rd.status != ex::Status::finished) t.fail(tag + " dominance pass not finished");
-    if (rd.min_rc != ref.min) {
+    std::optional<Q> expected = ref.min;
+    if (rd.counters.pruned > 0) {
+        ++t.pruning_settings, t.pruned_labels += rd.counters.pruned;
+        if (!expected || *expected > 0) expected = Q(0);
+        else if (*expected < 0) ++t.pruning_negative;
+    }
+    if (rd.min_rc != expected) {
         ++t.min_mismatches;
-        if (t.min_mismatches <= 5) std::cerr << "MIN MISMATCH " << tag << ": " << str(rd.min_rc) << " expected " << str(ref.min) << '\n';
+        if (t.min_mismatches <= 5) std::cerr << "MIN MISMATCH " << tag << ": " << str(rd.min_rc) << " expected " << str(expected) << '\n';
     }
     for (const auto &[route, rc] : rd.negatives) {
         auto it = ref.rc.find(route);
@@ -278,6 +291,68 @@ void random_gates(Tally &t) {
     std::cout << "random: " << instances << " instances, G1 " << g1 << " sequences, G2 " << g2 << " enumerations, G3 " << settings << " settings\n";
 }
 
+// Multipliers D scaled by alpha (pi and sigma together, so sigma stays <= 0). Write a(r) for the sum
+// of pi over r plus the sigma of the cuts that r pays. For the alpha at which the first route reaches
+// reduced cost 0, times (1 + eps), the minimum is just below 0 (eps > 0), exactly 0 (eps = 0) or just
+// above 0 (eps < 0). Returns false when no allowed route has a(r) > 0.
+bool scale_to_threshold(const Brute &b, ex::Duals &D, const Q &eps) {
+    const Reference zero_cost = reference(b, D);  // rc = c - a
+    std::optional<Q> alpha;
+    for (const auto &[seq, rc] : zero_cost.rc) {
+        const Q c = b.feasible.at(seq), a = c - rc;
+        if (a > 0) {
+            Q ratio = c / a;
+            if (!alpha || ratio < *alpha) alpha = ratio;
+        }
+    }
+    if (!alpha || *alpha <= 0) return false;
+    Q f = *alpha * (1 + eps);
+    f.canonicalize();
+    for (Q &p : D.pi) p *= f, p.canonicalize();
+    for (Q &s : D.sigma) s *= f, s.canonicalize();
+    return true;
+}
+
+// The bound gate: G3 on instances whose completion bound uses its tables. Demands are drawn in 1 to 3,
+// times a common factor 2 or 3 on 1 instance of 3 (the tables then count in units of that factor), and
+// the capacity lies between the largest demand and the total demand minus 1, so that it binds.
+void bound_gates(Tally &t) {
+    const long long before = t.min_mismatches, settings_before = t.pruning_settings, negative_before = t.pruning_negative;
+    long long settings = 0, scaled = 0, binding = 0;
+    for (int seed = 1; seed <= 96; ++seed) {
+        Rng r{static_cast<std::uint64_t>(seed) * 2654435761ULL};
+        const int n = 4 + seed % 4;
+        Data d = random_instance(r, n, seed % 3 != 0, seed % 2 == 0);
+        const long long factor = seed % 3 == 0 ? 2 + seed % 2 : 1;
+        long long total = 0, largest = 0;
+        for (ex::CustomerInput &c : d.cust) {
+            c.demand = factor * r.uni(1, 3);
+            total += c.demand, largest = std::max(largest, c.demand);
+            if (r.coin(30)) c.window.reset();  // fewer windows, so that capacity decides more
+        }
+        d.cap = std::max(largest, static_cast<long long>(r.uni(static_cast<int>(largest), static_cast<int>(std::max(largest, total - 1)))));
+        if (factor > 1 && r.coin(50)) d.cap += factor - 1;  // a capacity that is not a multiple of the factor
+        binding += d.cap < total;
+        const ex::Instance I = build(d);
+        const Brute b = brute_force(d);
+        const std::string tag = "bound seed " + std::to_string(seed);
+        for (int s = 0; s < 24; ++s) {
+            ex::Duals D = random_duals(r, n);
+            if (s % 3 == 1)  // multipliers on 1 or 2 customers only, which favours routes of 1 or 2 customers
+                for (int v = 1; v <= n; ++v)
+                    if (r.coin(70)) D.pi[v] = 0;
+            const std::array<Q, 4> eps{Q(1, 64), Q(1, 1024), Q(0), Q(-1, 64)};
+            if (s % 4 != 3 || r.coin(50)) scaled += scale_to_threshold(b, D, eps[s % 4]);
+            ++settings;
+            g3(tag + " setting " + std::to_string(s), I, b, D, t);
+        }
+    }
+    std::cout << "bound gate: 96 instances (" << binding << " with a binding capacity), " << settings << " settings, " << scaled
+              << " scaled to the threshold, labels dropped on " << t.pruning_settings - settings_before << " settings, "
+              << t.pruning_negative - negative_before << " of them with a negative minimum, " << t.min_mismatches - before
+              << " minimum mismatches\n";
+}
+
 // ---------- hand-made cases ----------
 Data base(int n, long long cap) {
     Data d;
@@ -320,6 +395,28 @@ Data set_inclusion_case() {
     return d;
 }
 
+// The table term must exclude a first successor equal to the predecessor only when the predecessor is a
+// customer. 2 customers of demand 1, capacity 2. The best completion of the label (0, 1) is the direct
+// return, whose first successor is the end depot, numbered 0 like the start depot. The table term of
+// (0, 1) is 1, and the next best value (through 2) is 11. A bound that takes the start depot for a
+// visited first successor uses 11, drops (0, 1) and loses the route (1) of reduced cost -1.
+Data depot_predecessor_case() {
+    Data d = base(2, 2);
+    d.arcs = {flat(0, 1, 1), flat(1, 0, 1), flat(1, 2, 10), flat(2, 1, 10), flat(0, 2, 1), flat(2, 0, 1)};
+    return d;
+}
+
+// The recursion of the tables excludes the return to v only when it is the first successor of the
+// value read. 2 customers of demand 1, capacity 3. From 2 with 1 unit left the best path is the direct
+// return (1) and the next best goes through 1 (8). A recursion that excludes the best successor of 2
+// whenever it is not v gives the label (0, 1) the table value 4 instead of -3, drops it, and the route
+// (1, 2) of reduced cost -5 is lost.
+Data two_cycle_case() {
+    Data d = base(2, 3);
+    d.arcs = {flat(0, 1, 1), flat(1, 0, 10), flat(1, 2, 1), flat(2, 0, 1), flat(0, 2, 1), flat(2, 1, 1)};
+    return d;
+}
+
 void hand_case(const std::string &tag, const Data &d, ex::Duals D, const Q &expected, Tally &t) {
     const ex::Instance I = build(d);
     const Brute b = brute_force(d);
@@ -341,7 +438,13 @@ void hand_gates(Tally &t) {
     D = {};
     D.pi = {0, 1, 100};
     hand_case("set-inclusion case", set_inclusion_case(), D, Q(-89), t);
-    std::cout << "hand-made: 3 cases\n";
+    D = {};
+    D.pi = {0, 3, 0};
+    hand_case("depot-predecessor case", depot_predecessor_case(), D, Q(-1), t);
+    D = {};
+    D.pi = {0, 3, 5};
+    hand_case("two-cycle case", two_cycle_case(), D, Q(-5), t);
+    std::cout << "hand-made: 5 cases\n";
 }
 
 // curve_dominated on hand-built curves: f(x) = x on [0, 2] and g jumps from 0 to 1/2 at 0.
@@ -395,6 +498,26 @@ void shadow_gates(Tally &t) {
                 }
     }
     std::cout << "shadow: " << pairs << " curve pairs, exact refusals " << refused << ", shadow rejections " << rejected << '\n';
+}
+
+// The Instance refuses a negative demand and a negative capacity, which the knapsack term of the
+// completion bound cannot take, with std::invalid_argument.
+void input_gates(Tally &t) {
+    for (const bool demand : {true, false}) {
+        Data d = base(2, 2);
+        d.arcs = {flat(0, 1, 1), flat(1, 0, 1), flat(0, 2, 1), flat(2, 0, 1)};
+        if (demand) d.cust[1].demand = -1;
+        else d.cap = -1;
+        bool refused = false;
+        try {
+            build(d);
+        } catch (const std::invalid_argument &) {
+            refused = true;
+        }
+        ++t.checks;
+        if (!refused) t.fail(demand ? "a negative demand was accepted" : "a negative capacity was accepted");
+    }
+    std::cout << "input: 2 refusals\n";
 }
 
 // A label limit makes the pass unresolved: no minimum and no best route are returned,
@@ -487,13 +610,21 @@ int main() {
         curve_gates(t);
         shadow_gates(t);
         limit_gates(t);
+        input_gates(t);
 #endif
+        long long before = t.min_mismatches;
         hand_gates(t);
+        std::cout << "hand-made minimum mismatches: " << t.min_mismatches - before << '\n';
+        before = t.min_mismatches;
         random_gates(t);
+        std::cout << "random minimum mismatches: " << t.min_mismatches - before << '\n';
+        bound_gates(t);
     } catch (const std::exception &e) {
         std::cerr << "exception: " << e.what() << '\n';
         return 3;
     }
+    std::cout << "pruning: labels dropped on " << t.pruning_settings << " G3 settings (" << t.pruned_labels << " labels), "
+              << t.pruning_negative << " of them with a negative minimum\n";
     std::cout << t.checks << " checks, " << t.other_failures << " other failures, " << t.min_mismatches << " minimum mismatches\n";
 #ifdef KAYROS_EXACT_MUTANT_TEST
     if (t.other_failures == 0 && t.min_mismatches > 0) { std::cout << "mutant caught\n"; return 0; }
