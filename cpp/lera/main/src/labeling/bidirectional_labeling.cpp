@@ -9,6 +9,7 @@
 #include "bcp/pricing_problem.h"
 
 #include <climits>
+#include <limits>
 #include <algorithm>
 #include <cstdlib>
 #include <stdexcept>
@@ -247,6 +248,10 @@ BLBExecutionLog BidirectionalLabeling::Run(
 	lbl_[0].SetProblem(pp_);
 	lbl_[1].SetProblem(reverse_pricing_problem(pp_));
 	lbl_[0].t_m = lbl_[1].t_m = vrp_.T;
+	// Kayros: histograms of the processed labels for balance_time.
+	constexpr int balance_bins = 400;
+	vector<long long> balance_hist[2] = {vector<long long>(balance_bins, 0), vector<long long>(balance_bins, 0)};
+	auto balance_bin = [&](double t) { return std::max(0, std::min(balance_bins - 1, vrp_.T > 0 ? (int)(t / vrp_.T * balance_bins) : 0)); };
 	
 	// Determine level flags.
 	setup_labeling_level_flag(level);
@@ -303,6 +308,7 @@ BLBExecutionLog BidirectionalLabeling::Run(
 			if (MemoryMonitor::Exceeded()) { log.status = BLBStatus::MemoryLimitReached; break; }
 			lbl_[d].time_limit = time_limit - rolex.Peek(); // Set time limit.
 			auto P = lbl_[d].Run(&q[d], mlb_log[d]);
+			for (Label* l: P) ++balance_hist[d][balance_bin(d == 0 ? min(l->rw) : vrp_.T - min(l->rw))];
 			if (correcting)
 			{
 				merge_rolex.Reset().Resume();
@@ -352,6 +358,18 @@ BLBExecutionLog BidirectionalLabeling::Run(
 		}
 	}
 	
+	// Kayros: the smallest bin edge t with forward(<= t) >= backward(>= t).
+	{
+		long long total_b = 0, fwd = 0;
+		for (long long c: balance_hist[1]) total_b += c;
+		long long bwd = total_b;
+		balance_time = std::numeric_limits<double>::quiet_NaN();
+		for (int k = 0; k <= balance_bins; ++k)
+		{
+			if (fwd + bwd > 0 && fwd >= bwd) { balance_time = vrp_.T * k / balance_bins; break; }
+			if (k < balance_bins) fwd += balance_hist[0][k], bwd -= balance_hist[1][k];
+		}
+	}
 	// Last-edge merge.
 	// Kayros: a memory-tripped run must not start the merge tail.
 	if (pool_size() < solution_limit && rolex.Peek() < time_limit && log.status != BLBStatus::MemoryLimitReached)

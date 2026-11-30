@@ -5,11 +5,16 @@
 //
 
 #include "bcp/bcp.h"
+
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include "bcp/branch_trace.h"
 #include "bcp/ordered_valuation.h"
 #include "bcp/exact_wiring.h"
 
 #include <chrono>
+#include <cmath>
 #include <climits>
 #include <set>
 
@@ -486,6 +491,9 @@ BCP::Exit BCP::ExactLoop(Node* node, CGExecutionLog& cg_log, bool at_pop)
 			for (const auto& p: node->exact_mult.pi) value += p;
 			for (const auto& g: node->exact_mult.sigma) value += g;
 			node->exact_bound = value;
+			// The split time for a split pass at this node: the balance of the last Exact-level pricing call, which priced this node, else the middle of the horizon.
+			const auto& X = ledger->instance();
+			node->split_time = std::isnan(split_time_hint) ? ((X.low + X.hend) / 2).get_d() : split_time_hint;
 
 			// An integral exact primal solution is a candidate. Offered before the
 			// close, so that the close compares with the lowest U known.
@@ -503,26 +511,57 @@ BCP::Exit BCP::ExactLoop(Node* node, CGExecutionLog& cg_log, bool at_pop)
 		// (ii) and (iii) The exact pass of the ledger and its verdict.
 		const double remaining = deadline.Remaining().Amount(DurationUnit::Seconds);
 		if (remaining <= 0) return time_stop();
-		const auto t1 = clock::now();
-		// The pass gets the remaining time and the memory limit of the run (the
-		// resident bytes of the process, as MemoryMonitor reads them).
-		const auto close = ledger->close(node->ledger_id, mult.cuts, mult.pi, mult.sigma, {0, remaining, std::max<int64_t>(0, MemoryMonitor::LimitBytes())});
-		const double pass_s = std::chrono::duration<double>(clock::now() - t1).count();
-		visit.exact_pass_s += pass_s;
-		exact_pass_time += pass_s;
+		// The pass gets the memory limit of the run (the resident bytes of the process, as MemoryMonitor reads them) and its time: the forward pass the cap or the remaining time, whichever is less, the split pass the remaining time. The search gives the pass no label limit.
+		const int64_t memory = std::max<int64_t>(0, MemoryMonitor::LimitBytes());
+		const bool forward_first = exact_forward_cap > 0;
+		const bool capped = forward_first && exact_forward_cap < remaining;
+		double pass_s = 0;
+		auto run_close = [&](bool split, double seconds) {
+			const auto t1 = clock::now();
+			auto c = ledger->close(node->ledger_id, mult.cuts, mult.pi, mult.sigma, {0, seconds, memory},
+				split ? std::optional<kayros::exact::Q>(kayros::exact::Q(node->split_time)) : std::nullopt);
+			pass_s = std::chrono::duration<double>(clock::now() - t1).count();
+			visit.exact_pass_s += pass_s;
+			exact_pass_time += pass_s;
+			++passes_run;
+			++(split ? split_closes : forward_closes);
+			return c;
+		};
+		auto note_stop = [&](const kayros::exact::CloseOutcome& c, const char* pass) {
+			stopped_pass = StoppedPass{stop_name(c.stop), pass, c.level, c.counters.created, c.counters.pruned, pass_s};
+			clog << "Exact " << pass << " pass stopped by " << stopped_pass->reason << ": level " << c.level << ", created " << c.counters.created
+				<< ", pruned " << c.counters.pruned << ", " << pass_s << " s" << endl;
+		};
+		bool split = !forward_first;
+		auto close = run_close(split, capped ? exact_forward_cap : remaining);
+		using kayros::exact::Stop;
+		// A forward pass stopped by its cap, by memory or by a label limit gives way to the split pass, once its memory is released.
+		if (!split && !close.removed && !close.delta && close.stop != Stop::none && (close.stop != Stop::time_limit || capped))
+		{
+			note_stop(close, "forward");
+			++split_fallbacks;
+#ifdef __GLIBC__
+			malloc_trim(0);
+#endif
+			if (memory > 0 && MemoryMonitor::CurrentRSSBytes() >= memory) return memory_stop();
+			const double left = deadline.Remaining().Amount(DurationUnit::Seconds);
+			if (left <= 0) return time_stop();
+			split = true;
+			close = run_close(true, left);
+		}
 		++visit.rounds;
-		++passes_run;
 		if (!stored) ++closes_at_processing;
-		if (close.removed) { ++ledger_removed_by_close; return finish(Exit::Removed, "removed"); }
-		// A close without bound was refused or its pass did not finish. The ledger reports the limit that stopped an unfinished pass. The pass gets the remaining time and the memory limit of the run, so these are the limits of the run. The search gives the pass no label limit.
+		if (node->ledger_id == 0 && (close.delta || close.removed)) root_pass = split ? "split" : "forward";
+		if (close.removed)
+		{
+			++ledger_removed_by_close;
+			++(split ? removed_by_split : removed_by_forward);
+			return finish(Exit::Removed, "removed");
+		}
+		// A close without bound was refused or its pass did not finish. The ledger reports the limit that stopped an unfinished pass.
 		if (!close.delta)
 		{
-			if (close.stop != kayros::exact::Stop::none)
-			{
-				stopped_pass = StoppedPass{stop_name(close.stop), close.level, close.counters.created, close.counters.pruned, pass_s};
-				clog << "Exact pass stopped by " << stopped_pass->reason << ": level " << close.level << ", created " << close.counters.created
-					<< ", pruned " << close.counters.pruned << ", " << pass_s << " s" << endl;
-			}
+			if (close.stop != kayros::exact::Stop::none) note_stop(close, split ? "split" : "forward");
 			switch (close.stop)
 			{
 				case kayros::exact::Stop::time_limit: return time_stop();

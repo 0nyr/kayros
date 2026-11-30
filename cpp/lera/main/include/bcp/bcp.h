@@ -8,6 +8,7 @@
 #define NETWORKS2019_BP_H
 
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -96,9 +97,16 @@ public:
 	// already columns of the master (added at other nodes since).
 	int passes_run = 0, passes_avoided = 0, closes_at_processing = 0, closes_at_pop = 0;
 	int pop_retries = 0, pop_stale_columns = 0;
-	// The last exact pass that a limit stopped: the limit, the number of customers of the labels being created at the stop, the labels created and those dropped by the completion bound, and its seconds.
+	// Which exact pass closes a node. The search asks the ledger for a close with the forward pass, its time capped at exact_forward_cap seconds. When that pass stops on the cap, on memory or on its label limit, it asks for a close with the split pass at the split time of the node, with the time left in the run. With exact_forward_cap <= 0 the split pass is used from the start. split_time_hint is the balance time of the last Exact-level pricing call (BidirectionalLabeling::balance_time), set by the pricing driver, NaN when unknown. The split time of a node is that value at its last exact LP solve, or the middle of the horizon of the exact instance when it is NaN. Any split time is sound.
+	double exact_forward_cap = 1200;
+	double split_time_hint = std::numeric_limits<double>::quiet_NaN();
+	// Closes run per pass, nodes removed by a close per pass, the forward passes stopped and followed by a split pass, and the pass of the last close that finished at the root ("" before any).
+	int forward_closes = 0, split_closes = 0, removed_by_forward = 0, removed_by_split = 0, split_fallbacks = 0;
+	std::string root_pass;
+	// The last exact pass that a limit stopped: the limit, the pass ("forward" or "split"), the number of customers of the labels being created at the stop, the labels created and those dropped by the completion bound, and its seconds.
 	struct StoppedPass {
 		std::string reason;
+		std::string pass;
 		int level = 0;
 		long long created = 0, pruned = 0;
 		double seconds = 0;
@@ -165,6 +173,7 @@ private:
 		// (sum of pi and sigma), kept for a close at its pop when U drops to it.
 		std::optional<ExactCost> exact_bound;
 		wiring::Multipliers exact_mult;
+		double split_time = 0; // split time of the split pass, set with exact_mult
 		
 		struct Comparator { inline bool operator() (Node* n1, Node* n2) { return n1->bound > n2->bound; } };
 	};

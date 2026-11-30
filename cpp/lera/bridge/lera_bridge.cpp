@@ -179,6 +179,7 @@ std::string solve_exact_json(const std::string& payload, const SolveParams& para
     bcp.time_limit = Duration(params.time_limit, DurationUnit::Seconds);
     bcp.cut_limit = params.cut_limit;
     bcp.node_limit = params.node_limit;
+    bcp.exact_forward_cap = params.exact_forward_cap;
 
     // Each native solve thread enforces its own limit against process RSS.
     const MemoryMonitor memory_scope((int64_t)(params.memory_limit_mb * 1048576.0));
@@ -343,6 +344,7 @@ std::string solve_exact_json(const std::string& payload, const SolveParams& para
         empty_near_routes += lbl.last_empty_near_routes;
         last_negative = lbl.last_negative_count;
         last_exact_finished = heuristic_level == levels.size() - 1 && lbl_log.status == BLBStatus::Finished;
+        if (heuristic_level == levels.size() - 1) bcp.split_time_hint = lbl.balance_time;
         if (last_exact_finished) ++exact_finished;
 
         // Add iteration log.
@@ -508,7 +510,7 @@ std::string solve_exact_json(const std::string& payload, const SolveParams& para
 
     nlohmann::json result;
     result["effective_backend_settings"] = goc::ablation_backend_settings();
-    result["effective_algorithm_settings"] = {{"cut_limit", params.cut_limit}, {"cut_violation_threshold", 0.1}, {"algorithm_epsilon", 1e-6}, {"solution_limit", params.solution_limit}, {"node_limit", params.node_limit}, {"ng_routes", false}};
+    result["effective_algorithm_settings"] = {{"cut_limit", params.cut_limit}, {"cut_violation_threshold", 0.1}, {"algorithm_epsilon", 1e-6}, {"solution_limit", params.solution_limit}, {"node_limit", params.node_limit}, {"ng_routes", false}, {"exact_forward_cap", params.exact_forward_cap}};
     result["effective_algorithm_settings"]["label_correction"] = lbl.correcting;
     result["effective_algorithm_settings"]["lazy_extension"] = lbl.lazy_extension;
     result["effective_algorithm_settings"]["pricing_options"] = {
@@ -612,9 +614,12 @@ std::string solve_exact_json(const std::string& payload, const SolveParams& para
             {"pop_stale_columns", bcp.pop_stale_columns},
             {"ledger_arcs_added_to_search", bcp.ledger_arcs_added_to_search},
             {"ledger_arcs_master_only", bcp.ledger_arcs_master_only},
+            {"forward_closes", bcp.forward_closes}, {"split_closes", bcp.split_closes},
+            {"removed_by_forward", bcp.removed_by_forward}, {"removed_by_split", bcp.removed_by_split},
+            {"split_fallbacks", bcp.split_fallbacks}, {"root_pass", bcp.root_pass},
             {"visits", visits}};
         if (bcp.stopped_pass)
-            result["exact_layer"]["stopped_pass"] = {{"reason", bcp.stopped_pass->reason}, {"level", bcp.stopped_pass->level},
+            result["exact_layer"]["stopped_pass"] = {{"reason", bcp.stopped_pass->reason}, {"pass", bcp.stopped_pass->pass}, {"level", bcp.stopped_pass->level},
                 {"created", bcp.stopped_pass->created}, {"pruned", bcp.stopped_pass->pruned}, {"seconds", bcp.stopped_pass->seconds}};
     }
     result["incumbents"] = incumbents;

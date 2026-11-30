@@ -188,10 +188,13 @@ def solve_exact(
     node_limit: int | None = None,
     memory_limit_mb: float | None = None,
     record_path: str | Path | None = None,
+    exact_forward_cap: float = 1200.0,
 ) -> ExactResult:
     """Search for a minimum-duration solution and check incumbents under td-binary64-exact-v1.
 
     Input, warm starts and incumbent callbacks follow kayros.solve. The native search optimizes Duration. Exact feasibility and strict rational improvement determine which candidates reach the callback and the result. The status "optimal" comes from the ledger of the exact layer (see ExactResult). When record_path is given, the ledger record is written there, certified or not, for the verifier program kayros_ledger_verify.
+
+    exact_forward_cap is the time in seconds that the exact forward pass of a close may take. When that pass stops on this cap or on the memory limit, the search closes the node with the split pass instead, in the time left (the split time only changes the cost of the pass, not the result). A value of 0 or less uses the split pass from the start. The raw block "exact_layer" counts the closes and the removals of each pass.
 
     Raises ValueError, before any search, when the exact layer refuses the instance (for example more customers than its pass accepts, which is 255, a capacity above 2^62 or a demand above the capacity). The message names the refusal and the input that caused it.
     """
@@ -248,7 +251,7 @@ def solve_exact(
 
     raw = _bpc.solve_duration(
         loaded, time_limit=time_limit, initial_routes=seed, on_incumbent=native_incumbent,
-        node_limit=node_limit, memory_limit_mb=memory_limit_mb,
+        node_limit=node_limit, memory_limit_mb=memory_limit_mb, exact_forward_cap=exact_forward_cap,
     )
     log = raw["exact_log"]
     for entry in (raw, *raw["incumbents"]):

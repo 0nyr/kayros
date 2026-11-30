@@ -256,3 +256,24 @@ def test_final_gate_refuses_a_certified_ledger_that_disagrees_with_the_checker(i
         result = solve_exact(loaded)
         assert result.status == "feasible" and result.certified_dual_bound is None
         assert result.termination_reason == "certificate_gate_failed" and result.certificate_gate
+
+
+@pytest.mark.parametrize("instance_path", RIFKI, ids=["Rifki-1"])
+def test_split_pass_closes_with_the_cost_of_the_forward_pass(instance_path):
+    """exact_forward_cap reaches the search. With 0 every close uses the split pass, whose record lines carry the split time, and the run certifies the cost of the default run, whose closes use the forward pass only."""
+    loaded = load_td_instance(instance_path)
+    default = solve_exact(loaded, time_limit=300)
+    forced = solve_exact(loaded, time_limit=300, exact_forward_cap=0)
+    assert default.raw["effective_algorithm_settings"]["exact_forward_cap"] == 1200.0
+    assert forced.raw["effective_algorithm_settings"]["exact_forward_cap"] == 0.0
+    assert default.status == forced.status == "optimal"
+    assert forced.exact_cost == default.exact_cost and forced.certified_dual_bound == default.certified_dual_bound
+    d, f = default.raw["exact_layer"], forced.raw["exact_layer"]
+    assert d["split_closes"] == 0 and d["removed_by_split"] == 0 and d["split_fallbacks"] == 0 and d["forward_closes"] > 0
+    assert f["forward_closes"] == 0 and f["split_closes"] > 0 and f["removed_by_split"] == f["removed_by_close"]
+    assert d["root_pass"] in ("forward", "") and f["root_pass"] in ("split", "")
+    closes = lambda raw: [line for line in raw["ledger"]["record"].split("\n") if line.startswith("close ")]
+    assert closes(default.raw) and all(" split " not in line for line in closes(default.raw))
+    assert closes(forced.raw) and all(" split " in line for line in closes(forced.raw))
+    middle = solve_exact(loaded, time_limit=300, exact_forward_cap=37.5)
+    assert middle.raw["effective_algorithm_settings"]["exact_forward_cap"] == 37.5 and middle.exact_cost == default.exact_cost
