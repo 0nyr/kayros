@@ -350,18 +350,20 @@ struct Pricer {
         return rc;
     }
 
-    // A route with its duration and reduced cost. In the forward pass these are exact and each route comes once. In the split pass they are at least those of the route, the route may come several times, and a negative route is kept once, with its exact reduced cost.
+    // A route with its duration and reduced cost. In the forward pass these are exact and each route comes once. In the split pass they are at least those of the route, the route may come several times, and a negative route is kept once, with its exact reduced cost. The set of routes seen is filled only while the list has room, so its memory is bounded by negative_cap routes.
     void record(const std::vector<int> &route, const Q &dur, const Q &rc) {
         if (!res.min_rc || rc < *res.min_rc) res.min_rc = rc, res.best_route = route;
-        if (rc < 0 && (!T || negative.insert(route).second)) {
+        if (rc < 0 && (!T || res.negatives.size() >= opt.negative_cap || negative.insert(route).second)) {
             ++res.negative_count;
             if (res.negatives.size() < opt.negative_cap) res.negatives.push_back({route, T ? reduced_cost(route) : rc});
         }
         if (opt.on_route) opt.on_route(route, dur, rc);
     }
 
+    Phase phase = Phase::forward;
+
     bool stop(Stop s) {
-        res.stop = s;
+        res.stop = s, res.phase = phase;
         return limit_hit = true;
     }
 
@@ -436,7 +438,7 @@ struct Pricer {
         }
     }
 
-    // Split pass. The departures of l whose ready time is at least T form a crossing label, which is stored by store_crossing. l keeps the departures whose ready time is at most T. Returns false when l keeps none. A departure whose ready time is exactly T, or which jumps over T, is in both parts.
+    // Split pass. The departures of l whose ready time is at least T form a crossing label, which is stored by store_crossing. l keeps the departures whose ready time is at most T. Returns false when l keeps none. A departure whose ready time is exactly T, or which jumps over T, is in both parts. Both parts keep the set U of l, computed from the earliest ready time of l, which contains V and the customers that do not fit and is a subset of the customers unreachable from either part, so Claim 7 holds with it.
     bool split(Label &l) {
         Label C = l;
         restrict_lower_value(C.f, *T);
@@ -466,7 +468,7 @@ struct Pricer {
         if (L.back().v != 0) complete(static_cast<int>(L.size()) - 1);
     }
 
-    // Limits of the backward half and of the join, read as in the forward half: the label limit counts the labels of both halves, and time and memory are read when count is a multiple of mask + 1.
+    // Limits of the backward half and of the join, read as in the forward half. The label limit counts the labels of both halves, and time and memory are read when count is a multiple of mask + 1.
     bool limits_split(long long count, long long mask) {
         if (opt.label_limit > 0 && res.counters.created + res.counters.bw_created >= opt.label_limit) return stop(Stop::label_limit);
         if ((count & mask) == 0 && opt.time_limit > 0 && elapsed() > opt.time_limit) return stop(Stop::time_limit);
@@ -474,7 +476,7 @@ struct Pricer {
         return false;
     }
 
-    // The map from the arrival time at u to the arrival time at t, on the arrival times of id, in the order of the leg code: visit u, restrict to the horizon end, compose the arc (u, t), and apply the depot close when t is the end depot.
+    // The map from the arrival time at u to the arrival time at t, on the arrival times of id, in the order of the leg code. The steps are the visit of u, the restriction to the horizon end, the composition with the arc (u, t), and the depot close when t is the end depot.
     bool backward_leg(const Map &id, int u, int t, Map &g) const {
         g = id;
         I.cust[u]->visit(g);
@@ -494,6 +496,7 @@ struct Pricer {
 
     // Backward half of the split pass, by levels of increasing number of customers. A label at u extends the label of its successor t, or the end depot (parent -1), by the leg (u, t). Its map is defined on the arrival times at u from max(T, lower bound of the departure) to the horizon end. An arrival after the horizon end leaves u after it, so none is lost.
     void backward() {
+        phase = Phase::backward;
         const Q lo = std::max(*T, I.low), hi = I.hend;
         if (hi < lo) return;
         Map id{{lo, lo, lo}};
@@ -520,7 +523,7 @@ struct Pricer {
                     N.V[u] = true, N.p += pi[u];
                     for (int c : cuts_of[u])
                         if (N.cnt[c] < 2 && ++N.cnt[c] == 2) N.cp += w[c];
-                    // Claim 8 by the capacity alone: no prefix of the label visits a customer that does not fit.
+                    // Claim 8 by the capacity alone, since no prefix of the label visits a customer that does not fit.
                     N.U = N.V;
                     for (int x = 1; x <= I.n; ++x)
                         if (!N.V[x] && N.q + I.dem[x] > I.cap) N.U[x] = true;
@@ -550,6 +553,7 @@ struct Pricer {
 
     // Join of the split pass: every crossing label F at u with every backward label at a successor v of u, on disjoint customer sets within the capacity. With dominance on, the scan of the backward labels at v, by increasing key, stops at the first one with (min_duration - p + cp of F) + mt(u, v) + key >= 0. Every later pair has the same bound, and its reduced cost is at least that bound: the duration splits into the 3 parts, and since the sides are disjoint and a cut has 3 customers, no cut is paid by both sides, so the penalty of the pair is at least F.cp + cp of the backward label.
     void join() {
+        phase = Phase::join;
         const int N = I.n + 1;
         std::vector<std::vector<std::pair<Q, int>>> sorted(N);
         for (int v = 1; v <= I.n; ++v) {

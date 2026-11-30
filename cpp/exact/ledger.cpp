@@ -173,6 +173,7 @@ CloseOutcome Ledger::close(int node, const std::vector<std::array<int, 3>> &cuts
     c.negative_count = res.negative_count;
     c.negatives = std::move(res.negatives);
     c.stop = res.stop;
+    c.phase = res.phase;
     c.level = res.level;
     c.counters = res.counters;
     if (res.status != Status::finished) return c.reason = "exact pass unresolved", c;
