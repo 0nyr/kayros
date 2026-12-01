@@ -264,7 +264,9 @@ def test_split_pass_closes_with_the_cost_of_the_forward_pass(instance_path):
     loaded = load_td_instance(instance_path)
     default = solve_exact(loaded, time_limit=300)
     forced = solve_exact(loaded, time_limit=300, exact_forward_cap=0)
-    assert default.raw["effective_algorithm_settings"]["exact_forward_cap"] == 1200.0
+    assert default.raw["effective_algorithm_settings"]["exact_forward_cap"] == 2400.0
+    assert default.raw["effective_algorithm_settings"]["exact_short_cap_ratio"] == 0.125
+    assert default.raw["exact_layer"]["short_cap_closes"] == 0
     assert forced.raw["effective_algorithm_settings"]["exact_forward_cap"] == 0.0
     assert default.status == forced.status == "optimal"
     assert forced.exact_cost == default.exact_cost and forced.certified_dual_bound == default.certified_dual_bound
@@ -275,5 +277,18 @@ def test_split_pass_closes_with_the_cost_of_the_forward_pass(instance_path):
     closes = lambda raw: [line for line in raw["ledger"]["record"].split("\n") if line.startswith("close node ")]
     assert closes(default.raw) and all(" split " not in line for line in closes(default.raw))
     assert closes(forced.raw) and all(" split " in line for line in closes(forced.raw))
-    middle = solve_exact(loaded, time_limit=300, exact_forward_cap=37.5)
+    middle = solve_exact(loaded, time_limit=300, exact_forward_cap=37.5, exact_short_cap_ratio=0.5)
     assert middle.raw["effective_algorithm_settings"]["exact_forward_cap"] == 37.5 and middle.exact_cost == default.exact_cost
+    assert middle.raw["effective_algorithm_settings"]["exact_short_cap_ratio"] == 0.5
+
+
+@pytest.mark.parametrize("instance_path", RIFKI, ids=["Rifki-1"])
+def test_a_close_that_throws_ends_the_run_without_claim(instance_path, monkeypatch):
+    """The test hook KAYROS_TEST_THROW_IN_CLOSE of the search makes every close throw. The run must end without claim, with the reason close_exception and the message in exact_layer.close_exception."""
+    monkeypatch.setenv("KAYROS_TEST_THROW_IN_CLOSE", "1")
+    result = solve_exact(load_td_instance(instance_path), time_limit=120)
+    layer = result.raw["exact_layer"]
+    assert result.status != "optimal" and result.certified_dual_bound is None
+    assert not result.raw["ledger"]["certified"]
+    assert layer["unresolved_reason"] == "close_exception"
+    assert layer["close_exception"] == "forward pass: injected by KAYROS_TEST_THROW_IN_CLOSE"

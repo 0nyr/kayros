@@ -1101,6 +1101,30 @@ void split_limit_gates(Tally &t) {
         }
     }
     std::cout << "split negative cap: " << capped << " settings with more negative routes than the cap\n";
+    // A stop inside the join. The forward half reads its limits at every 256th label, the backward half at every 256th backward label, the join at every 4,096th pair. On a setting where both halves create fewer than 256 labels and the join examines at least 4,096 pairs, a time limit far below the time of the pass stops it at the 4,096th pair, in the join.
+    long long join_stops = 0;
+    for (int seed = 1; seed <= 400 && join_stops < 5; ++seed) {
+        Rng r{static_cast<std::uint64_t>(seed) * 9176ULL};
+        const int n = 5 + seed % 3;
+        const Data d = random_instance(r, n, seed % 2 == 0, seed % 3 == 0);
+        const ex::Instance I = build(d);
+        const ex::Duals D = random_duals(r, n);
+        for (const bool dominance : {false, true}) {
+            ex::Options o;
+            o.dominance = dominance;
+            o.split = frac(r.uni(0, 128 * 5), 5);
+            const ex::Result full = ex::price(I, D, o);
+            if (full.counters.created >= 256 || full.counters.bw_created >= 256 || full.counters.join_pairs < 4096) continue;
+            o.time_limit = 1e-12;
+            const ex::Result res = ex::price(I, D, o);
+            ++t.checks, ++join_stops;
+            if (res.status != ex::Status::unresolved || res.min_rc || !res.best_route.empty() || res.stop != ex::Stop::time_limit
+                || res.phase != ex::Phase::join || res.counters.join_pairs != 4096)
+                t.fail("a split pass stopped in the join must be unresolved without a minimum or a best route, in the phase join, at its 4,096th pair");
+        }
+    }
+    if (join_stops == 0) t.fail("no setting reached the 4,096th pair of the join with fewer than 256 labels in each half");
+    std::cout << "split join stops: " << join_stops << " passes stopped in the join\n";
     std::cout << "split limits: " << stopped << " stopped passes (" << by_label << " by labels, " << by_memory << " by memory, " << by_time << " by time)\n";
 }
 
