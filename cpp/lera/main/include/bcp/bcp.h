@@ -98,10 +98,14 @@ public:
 	int passes_run = 0, passes_avoided = 0, closes_at_processing = 0, closes_at_pop = 0;
 	int pop_retries = 0, pop_stale_columns = 0;
 	// Which exact pass closes a node. The search asks the ledger for a close with the forward pass, its time capped at exact_forward_cap seconds. When that pass stops on the cap, on memory or on its label limit, it asks for a close with the split pass at the split time of the node, with the time left in the run. With exact_forward_cap <= 0 the split pass is used from the start. split_time_hint is the balance time of the last Exact-level pricing call (BidirectionalLabeling::balance_time), set by the pricing driver, NaN when unknown. The split time of a node is that value at its last exact LP solve, or the middle of the horizon of the exact instance when it is NaN. Any split time is sound.
-	double exact_forward_cap = 1200;
+	double exact_forward_cap = 2400;
+	// A node whose forward pass stopped on the cap, and every descendant of it, gives its later forward passes the cap times exact_short_cap_ratio before the split pass.
+	double exact_short_cap_ratio = 0.125;
 	double split_time_hint = std::numeric_limits<double>::quiet_NaN();
 	// Closes run per pass, nodes removed by a close per pass, the forward passes stopped and followed by a split pass, and the pass of the last close that finished at the root ("" before any).
 	int forward_closes = 0, split_closes = 0, removed_by_forward = 0, removed_by_split = 0, split_fallbacks = 0;
+	// Forward passes run with the short cap.
+	int short_cap_closes = 0;
 	std::string root_pass;
 	// The message of the first close that threw an exception, "" if none. Such a close ends the run without claim (reason close_exception).
 	std::string close_exception;
@@ -177,6 +181,7 @@ private:
 		std::optional<ExactCost> exact_bound;
 		wiring::Multipliers exact_mult;
 		double split_time = 0; // split time of the split pass, set with exact_mult
+		bool short_cap = false; // a forward pass of this node or of an ancestor stopped on the cap
 		
 		struct Comparator { inline bool operator() (Node* n1, Node* n2) { return n1->bound > n2->bound; } };
 	};

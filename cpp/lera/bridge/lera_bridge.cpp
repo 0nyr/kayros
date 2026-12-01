@@ -180,6 +180,7 @@ std::string solve_exact_json(const std::string& payload, const SolveParams& para
     bcp.cut_limit = params.cut_limit;
     bcp.node_limit = params.node_limit;
     bcp.exact_forward_cap = params.exact_forward_cap;
+    bcp.exact_short_cap_ratio = params.exact_short_cap_ratio;
 
     // Each native solve thread enforces its own limit against process RSS.
     const MemoryMonitor memory_scope((int64_t)(params.memory_limit_mb * 1048576.0));
@@ -510,7 +511,7 @@ std::string solve_exact_json(const std::string& payload, const SolveParams& para
 
     nlohmann::json result;
     result["effective_backend_settings"] = goc::ablation_backend_settings();
-    result["effective_algorithm_settings"] = {{"cut_limit", params.cut_limit}, {"cut_violation_threshold", 0.1}, {"algorithm_epsilon", 1e-6}, {"solution_limit", params.solution_limit}, {"node_limit", params.node_limit}, {"ng_routes", false}, {"exact_forward_cap", params.exact_forward_cap}};
+    result["effective_algorithm_settings"] = {{"cut_limit", params.cut_limit}, {"cut_violation_threshold", 0.1}, {"algorithm_epsilon", 1e-6}, {"solution_limit", params.solution_limit}, {"node_limit", params.node_limit}, {"ng_routes", false}, {"exact_forward_cap", params.exact_forward_cap}, {"exact_short_cap_ratio", params.exact_short_cap_ratio}};
     result["effective_algorithm_settings"]["label_correction"] = lbl.correcting;
     result["effective_algorithm_settings"]["lazy_extension"] = lbl.lazy_extension;
     result["effective_algorithm_settings"]["pricing_options"] = {
@@ -616,7 +617,7 @@ std::string solve_exact_json(const std::string& payload, const SolveParams& para
             {"ledger_arcs_master_only", bcp.ledger_arcs_master_only},
             {"forward_closes", bcp.forward_closes}, {"split_closes", bcp.split_closes},
             {"removed_by_forward", bcp.removed_by_forward}, {"removed_by_split", bcp.removed_by_split},
-            {"split_fallbacks", bcp.split_fallbacks}, {"root_pass", bcp.root_pass}, {"close_exception", bcp.close_exception},
+            {"split_fallbacks", bcp.split_fallbacks}, {"short_cap_closes", bcp.short_cap_closes}, {"root_pass", bcp.root_pass}, {"close_exception", bcp.close_exception},
             {"visits", visits}};
         if (bcp.stopped_pass)
             result["exact_layer"]["stopped_pass"] = {{"reason", bcp.stopped_pass->reason}, {"pass", bcp.stopped_pass->pass}, {"phase", bcp.stopped_pass->phase}, {"level", bcp.stopped_pass->level},

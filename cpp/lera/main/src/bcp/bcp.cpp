@@ -14,7 +14,9 @@
 #include "bcp/exact_wiring.h"
 
 #include <chrono>
+#include <cstdlib>
 #include <exception>
+#include <stdexcept>
 #include <cmath>
 #include <climits>
 #include <set>
@@ -526,8 +528,9 @@ BCP::Exit BCP::ExactLoop(Node* node, CGExecutionLog& cg_log, bool at_pop)
 		if (remaining <= 0) return time_stop();
 		// The pass gets the memory limit of the run (the resident bytes of the process, as MemoryMonitor reads them). The forward pass gets the cap or the remaining time, whichever is less, and the split pass the remaining time. The search gives the pass no label limit.
 		const int64_t memory = std::max<int64_t>(0, MemoryMonitor::LimitBytes());
-		const bool forward_first = exact_forward_cap > 0;
-		const bool capped = forward_first && exact_forward_cap < remaining;
+		const double cap = node->short_cap ? exact_forward_cap * exact_short_cap_ratio : exact_forward_cap;
+		const bool forward_first = cap > 0;
+		const bool capped = forward_first && cap < remaining;
 		double pass_s = 0;
 		// A close that throws (a broken precondition inside the exact layer) leaves the node open and ends the run without claim, with the message in close_exception.
 		bool threw = false;
@@ -535,6 +538,8 @@ BCP::Exit BCP::ExactLoop(Node* node, CGExecutionLog& cg_log, bool at_pop)
 			const auto t1 = clock::now();
 			kayros::exact::CloseOutcome c;
 			try {
+				// Test hook: KAYROS_TEST_THROW_IN_CLOSE makes every close throw here, to exercise the catch below.
+				if (std::getenv("KAYROS_TEST_THROW_IN_CLOSE")) throw std::runtime_error("injected by KAYROS_TEST_THROW_IN_CLOSE");
 				c = ledger->close(node->ledger_id, mult.cuts, mult.pi, mult.sigma, {0, seconds, memory},
 					split ? std::optional<kayros::exact::Q>(kayros::exact::Q(node->split_time)) : std::nullopt);
 			} catch (const std::exception& e) {
@@ -554,7 +559,8 @@ BCP::Exit BCP::ExactLoop(Node* node, CGExecutionLog& cg_log, bool at_pop)
 				<< ", pruned " << c.counters.pruned << ", " << pass_s << " s" << endl;
 		};
 		bool split = !forward_first;
-		auto close = run_close(split, capped ? exact_forward_cap : remaining);
+		if (!split && node->short_cap) ++short_cap_closes;
+		auto close = run_close(split, capped ? cap : remaining);
 		if (threw) return stop("close_exception");
 		using kayros::exact::Stop;
 		// A forward pass stopped by its cap, by memory or by a label limit gives way to the split pass, once its memory is released.
@@ -562,6 +568,7 @@ BCP::Exit BCP::ExactLoop(Node* node, CGExecutionLog& cg_log, bool at_pop)
 		{
 			note_stop(close, "forward");
 			++split_fallbacks;
+			if (close.stop == Stop::time_limit) node->short_cap = true;
 #ifdef __GLIBC__
 			malloc_trim(0);
 #endif
@@ -847,6 +854,7 @@ void BCP::BranchNode(Node* node)
 		for (Vertex i: D.Predecessors(e.head)) if (i != e.tail) children[1].A.push_back({i, e.head});
 		children[0].ledger_id = b.left;
 		children[1].ledger_id = b.right;
+		children[0].short_cap = children[1].short_cap = node->short_cap;
 		// The search must forbid at least the arcs of the ledger. Arcs of D that
 		// it had not forbidden are added to its own set. Arcs absent from D only
 		// fix columns of the master (warm-start columns may use them).

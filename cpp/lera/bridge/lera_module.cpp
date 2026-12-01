@@ -30,7 +30,7 @@ PYBIND11_MODULE(_lera, m) {
         [](const std::string& payload, double time_limit, int cut_limit, int node_limit,
            int solution_limit, py::object on_incumbent,
            std::vector<std::vector<int>> initial_routes, double memory_limit_mb,
-           py::object on_event, bool stepwise, int verify_final_mask, double exact_forward_cap) {
+           py::object on_event, bool stepwise, int verify_final_mask, double exact_forward_cap, double exact_short_cap_ratio) {
             kayros::lera::SolveParams params;
             params.time_limit = time_limit;
             params.cut_limit = cut_limit;
@@ -41,6 +41,7 @@ PYBIND11_MODULE(_lera, m) {
             params.stepwise = stepwise;
             params.verify_final_mask = verify_final_mask;
             params.exact_forward_cap = exact_forward_cap;
+            params.exact_short_cap_ratio = exact_short_cap_ratio;
             // The py::object must be captured while the GIL is still held (the
             // copy increfs); the hook itself re-acquires the GIL per call.
             if (!on_incumbent.is_none()) {
@@ -64,7 +65,7 @@ PYBIND11_MODULE(_lera, m) {
         py::arg("initial_routes") = std::vector<std::vector<int>>{},
         py::arg("memory_limit_mb") = 0.0, py::arg("on_event") = py::none(),
         py::kw_only(), py::arg("stepwise"), py::arg("verify_final_mask") = 0,
-        py::arg("exact_forward_cap") = 1200.0);
+        py::arg("exact_forward_cap") = 2400.0, py::arg("exact_short_cap_ratio") = 0.125);
 
     // Expose the monotone NDCPWLF primitives for direct tests of jump semantics.
     auto nyr_mod = m.def_submodule(
