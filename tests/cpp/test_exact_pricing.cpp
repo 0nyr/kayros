@@ -6,6 +6,7 @@
 //     routes of an independent brute force over all sequences, with equal costs.
 // G3  with dominance on, the minimum reduced cost equals that of the brute force, on random multipliers, cuts and forbidden arcs, and on 5 hand-made cases. When the completion bound dropped a label, the expected value is the minimum if it is negative and 0 otherwise (contract in exact_pricing.h). A second random block (bound gate) draws positive demands, a binding capacity, demands with a common divisor on some instances, and multipliers scaled so that the minimum is just below 0, at 0 or just above 0, which is where a completion bound that is too strong changes the minimum.
 // C   the curve operations of curves.h against a brute-force evaluation in rationals, at every knot, at midpoints and at the ends of the domains, on random maps with jumps and plateaus and on constructed ones.
+// B   the backward bound of the split pass (Options.backward_bound 1 and 2) on its own random block of 5 to 9 customers, at 7 split times per setting, with multipliers that include negative ones and ones scaled to minima just below 0, at 0 and just above 0. The minimum must follow the contract of G3 against the brute force, with a dropped backward label counting as a drop, and Delta must not depend on the option. Without dominance the option must drop nothing. An audit recomputes, for backward labels dropped by the bound, the values that the join would have computed with them, from the leg code alone, and counts the negative ones.
 // S   the split pass on the settings of G3 (hand-made cases, random block, bound gate), at 7 split times per setting: 0, the horizon end, a value below the first knot of the ATFs, a knot of an arc, a window opening, a window closing and a random rational. The minimum must follow the same contract as G3, the best route must re-evaluate to a negative minimum, every negative route returned must be distinct with its exact reduced cost, and Delta must equal that of the forward pass. With dominance off, the split pass must find the minimum itself and, at zero multipliers, every feasible route with its duration as the least value it reports for that route.
 // J   the join of the split pass against a reference built in this file, in which no label is dropped: on every setting the computations that the pass reports must lie within the completions of the reference and its pairs whose bound (as exact_pricing.h states it) is below 0, and when no label was dominated or dropped by the completion bound they must be exactly these. Every pair has a reduced cost at least its bound, and every route of negative reduced cost is reported at its reduced cost. See the comment of the block.
 //
@@ -21,6 +22,7 @@
 #include <climits>
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -217,6 +219,7 @@ struct Tally {
     long long checks = 0, other_failures = 0, min_mismatches = 0;
     long long curve_mismatches = 0;  // C checks that fail
     long long join_mismatches = 0;   // J settings with a failed check
+    long long audit_violations = 0;  // B: negative values of the join found behind a backward label dropped by the bound
     long long pruning_settings = 0, pruning_negative = 0, pruned_labels = 0;  // power of G3 on the completion bound
     void fail(const std::string &what) {
         ++other_failures;
@@ -873,7 +876,7 @@ void split_check(const std::string &tag, const ex::Instance &I, const Brute &b, 
             ++t.checks, ++st.passes;
             st.crossing += r.counters.crossing, st.backward += r.counters.bw_created, st.pairs += r.counters.join_pairs;
             if (r.status != ex::Status::finished) { mismatch("not finished" + at); continue; }
-            const bool dropped = r.counters.pruned > 0 || r.counters.join_pruned > 0;
+            const bool dropped = r.counters.pruned > 0 || r.counters.join_pruned > 0 || r.counters.bw_pruned > 0;
             st.dropped += dropped, st.join_pruned += r.counters.join_pruned > 0;
             if (!dominance && (dropped || r.negative_count != ref.negatives)) mismatch("a split pass without dominance must drop nothing and find every negative route" + at);
             std::optional<Q> expected = ref.min;
@@ -1006,6 +1009,340 @@ void split_gates(Tally &t) {
                   << st.backward << " backward labels, " << st.pairs << " join pairs), dropped on " << st.dropped << " passes (join bound on " << st.join_pruned
                   << "), " << st.negative_min << " negative minima, " << st.bad << " mismatches on " << st.bad_settings << " settings\n";
     }
+}
+
+// ---------- B: the backward bound of the split pass ----------
+
+struct BoundTally {
+    long long instances = 0, zero_demand = 0, settings = 0, passes = 0, bad = 0, bad_settings = 0, negative_min = 0, inert = 0;
+    // Per value of the option (0, 1, 2): backward labels created, passes that dropped a backward label, backward labels dropped, passes where the backward bound was the only drop.
+    std::array<long long, 3> created{}, dropping{}, dropped{}, alone{};
+    long long audits = 0, values = 0, truncated = 0, violations = 0, violating_settings = 0;
+};
+
+// Audit of the backward bound on 1 pass. For each crossing label F that was alive at the end of the forward half, each backward label S dropped by the bound, and each sequence W of customers such that F, W, S is elementary, within the capacity and on allowed arcs, the value that the join would compute is recomputed with the leg code alone. The crossing map of F is rebuilt from its path (each earlier label keeps the departures whose ready time is at most T, the last one those whose ready time is at least T), then extended through W, through S and back to the depot. A value below 0 is a violation: the bound dropped a label that holds a negative value. The sequences W are taken by increasing length, and the audit stops after limit values.
+struct Audit {
+    const ex::Instance &I;
+    const ex::Duals &D;
+    const Q &T;
+    const std::vector<std::vector<int>> &dropped;
+    long long limit;
+    std::set<std::pair<int, int>> forb;
+    std::vector<ex::Bits> sets;
+    std::vector<long long> loads;
+    long long values = 0, violations = 0;
+    bool truncated = false, inconsistent = false;
+
+    Audit(const ex::Instance &I, const ex::Duals &D, const Q &T, const std::vector<std::vector<int>> &dropped, long long limit)
+        : I(I), D(D), T(T), dropped(dropped), limit(limit), forb(D.forbidden.begin(), D.forbidden.end()) {
+        for (const auto &S : dropped) {
+            ex::Bits b;
+            long long q = 0;
+            for (int x : S) b[static_cast<std::size_t>(x)] = true, q += I.dem[static_cast<std::size_t>(x)];
+            sets.push_back(b), loads.push_back(q);
+        }
+    }
+    bool ok(int i, int j) const { return I.a(i, j) && !forb.count({i, j}); }
+
+    void value(const std::vector<int> &F, const std::vector<int> &W, const std::vector<int> &S, ex::Map h, int last) {
+        int v = last;
+        for (int x : S) {
+            if (!ex::extend_curve(I, h, v, x)) return;
+            v = x;
+        }
+        if (!ex::extend_curve(I, h, v, 0)) return;
+        std::vector<int> route = F;
+        route.insert(route.end(), W.begin(), W.end());
+        route.insert(route.end(), S.begin(), S.end());
+        Q rc = ex::min_duration(h);
+        for (int x : route) rc -= D.pi[static_cast<std::size_t>(x)];
+        for (std::size_t c = 0; c < D.cuts.size(); ++c) {
+            int hits = 0;
+            for (int x : route) hits += x == D.cuts[c][0] || x == D.cuts[c][1] || x == D.cuts[c][2];
+            if (hits >= 2) rc -= D.sigma[c];
+        }
+        ++values;
+        if (rc < 0) ++violations;
+        if (values >= limit) truncated = true;
+    }
+
+    void walk(const std::vector<int> &F, std::vector<int> &W, ex::Bits used, long long load, const ex::Map &g, int last, std::size_t depth) {
+        if (truncated) return;
+        if (W.size() == depth) {
+            for (std::size_t k = 0; k < dropped.size() && !truncated; ++k) {
+                if ((used & sets[k]).any() || load + loads[k] > I.cap || !ok(last, dropped[k].front())) continue;
+                value(F, W, dropped[k], g, last);
+            }
+            return;
+        }
+        for (int x = 1; x <= I.n; ++x) {
+            const std::size_t ux = static_cast<std::size_t>(x);
+            if (used[ux] || load + I.dem[ux] > I.cap || !ok(last, x)) continue;
+            ex::Map h = g;
+            if (!ex::extend_curve(I, h, last, x)) continue;
+            ex::Bits u2 = used;
+            u2[ux] = true;
+            W.push_back(x);
+            walk(F, W, u2, load + I.dem[ux], h, x, depth);
+            W.pop_back();
+        }
+    }
+
+    void run(const std::vector<std::vector<int>> &crossing) {
+        struct Start {
+            const std::vector<int> *path;
+            ex::Map f;
+            ex::Bits used;
+            long long load;
+            int last;
+        };
+        std::vector<Start> starts;
+        for (const auto &F : crossing) {
+            Start s{&F, ex::initial_curve(I), {}, 0, 0};
+            if (F.empty()) ex::restrict_lower_value(s.f, T);
+            else td::restrict_upper(s.f, T);
+            for (std::size_t k = 0; k < F.size() && !s.f.empty(); ++k) {
+                const std::size_t x = static_cast<std::size_t>(F[k]);
+                if (!ex::extend_curve(I, s.f, s.last, F[k])) break;
+                if (k + 1 < F.size()) td::restrict_upper(s.f, T);
+                else ex::restrict_lower_value(s.f, T);
+                s.used[x] = true, s.load += I.dem[x], s.last = F[k];
+            }
+            if (s.f.empty()) { inconsistent = true; continue; }  // the pass reported a crossing label that has no crossing departure
+            starts.push_back(std::move(s));
+        }
+        if (dropped.empty()) return;
+        for (std::size_t depth = 0; depth < static_cast<std::size_t>(I.n) && !truncated; ++depth)
+            for (const Start &s : starts) {
+                std::vector<int> W;
+                walk(*s.path, W, s.used, s.load, s.f, s.last, depth);
+            }
+    }
+};
+
+// One instance of the block. kind 0 is random_instance as it is (demands 0 to 3, so that some instances have a zero demand and the bound has its knapsack term only), with demands of at least 1 from 8 customers on to keep the brute force small. kinds 1 and 2 have positive demands, a common factor on some instances and a binding capacity, as the bound gate, with at most 5 units above the largest demand from 8 customers on.
+Data bound_instance(Rng &r, int seed, int n) {
+    Data d = random_instance(r, n, seed % 4 != 0, seed % 2 == 0);
+    if (seed % 3 == 0) {
+        if (n >= 8)
+            for (ex::CustomerInput &c : d.cust) c.demand = std::max<long long>(c.demand, 1);
+        return d;
+    }
+    const long long factor = seed % 6 == 1 ? 2 + seed % 2 : 1;
+    long long total = 0, largest = 0;
+    for (ex::CustomerInput &c : d.cust) {
+        c.demand = factor * r.uni(1, 3);
+        total += c.demand, largest = std::max(largest, c.demand);
+        if (r.coin(30)) c.window.reset();
+    }
+    long long top = std::max(largest, total - 1);
+    if (n >= 8) top = std::min(top, largest + 5 * factor);
+    d.cap = r.uni(static_cast<int>(largest), static_cast<int>(top));
+    if (factor > 1 && r.coin(50)) d.cap += factor - 1;
+    return d;
+}
+
+// The multipliers of setting s: random ones, random ones scaled to the threshold (minimum just below 0, at 0, just above 0), ones with strongly negative entries, and large ones (many negative routes), the last 2 scaled to the threshold half of the time.
+ex::Duals bound_duals(Rng &r, const Brute &b, int n, int s) {
+    ex::Duals D = random_duals(r, n);
+    const std::array<Q, 4> eps{Q(1, 64), Q(1, 1024), Q(0), Q(-1, 64)};
+    const Q e = eps[static_cast<std::size_t>(r.uni(0, 3))];
+    if (s % 4 == 1) scale_to_threshold(b, D, e);
+    if (s % 4 == 2) {
+        for (int v = 1; v <= n; ++v)
+            if (r.coin(40)) D.pi[static_cast<std::size_t>(v)] = Q(-r.uni(1, 300));
+        if (r.coin(50)) scale_to_threshold(b, D, e);
+    }
+    if (s % 4 == 3) {
+        for (int v = 1; v <= n; ++v) D.pi[static_cast<std::size_t>(v)] *= 3;
+        if (r.coin(50)) scale_to_threshold(b, D, e);
+    }
+    return D;
+}
+
+// A chain instance, on which the backward bound is tight. The customers are taken in a random order p_1, ..., p_n and every travel time is constant. The arc from the depot to p_1 and the arcs (p_i, p_i+1) are the shortest arcs out of their tail, the arcs into p_1 are long, there is no window, and waiting is never needed. The multiplier of a customer is its service time plus the travel time of its arc on the route p_1, ..., p_n, 0 (own), plus an equal share of the travel time from the depot to p_1 (first) minus rc. This route then has the reduced cost rc, and every customer is worth visiting after any other. The bound of the backward label of (p_j, ..., p_n) is then exactly rc: a bound larger by any amount drops a label that the minimum needs when rc < 0. With unit set, every demand is 1 and the capacity is n (tables on), else every demand is 0 (knapsack term only).
+Data chain_instance(Rng &r, int n, bool unit, std::vector<int> &order, std::vector<double> &own, double &first) {
+    Data d;
+    d.cap = n, d.lo = 0, d.hi = 128;
+    order.clear();
+    for (int v = 1; v <= n; ++v) order.push_back(v);
+    for (int k = n - 1; k > 0; --k) std::swap(order[static_cast<std::size_t>(k)], order[static_cast<std::size_t>(r.uni(0, k))]);
+    std::vector<int> pos(static_cast<std::size_t>(n) + 1, 0);
+    for (int k = 0; k < n; ++k) pos[static_cast<std::size_t>(order[static_cast<std::size_t>(k)])] = k;
+    own.assign(static_cast<std::size_t>(n) + 1, 0), first = 0;
+    for (int v = 1; v <= n; ++v) {
+        ex::CustomerInput c;
+        c.service = r.uni(0, 2);
+        c.demand = unit ? 1 : 0;
+        own[static_cast<std::size_t>(v)] = c.service;
+        d.cust.push_back(c);
+    }
+    auto constant = [&](int i, int j, double tt) { d.arcs.push_back(arc(i, j, {0, 128}, {tt, 128 + tt})); };
+    for (int i = 0; i <= n; ++i)
+        for (int j = 0; j <= n; ++j) {
+            if (i == j) continue;
+            double tt;
+            if (j == 0) tt = r.uni(4, 6);                                          // back to the depot
+            else if (i == 0) tt = pos[static_cast<std::size_t>(j)] == 0 ? r.uni(8, 10) : r.uni(14, 18);  // the depot is far, p_1 is its nearest customer
+            else if (pos[static_cast<std::size_t>(j)] == pos[static_cast<std::size_t>(i)] + 1) tt = r.uni(1, 3);  // the chain
+            else tt = r.uni(12, 16);
+            if (i == 0 && pos[static_cast<std::size_t>(j)] == 0) first = tt;
+            if ((j == 0 && pos[static_cast<std::size_t>(i)] == n - 1) || (i != 0 && j != 0 && pos[static_cast<std::size_t>(j)] == pos[static_cast<std::size_t>(i)] + 1)) own[static_cast<std::size_t>(i)] += tt;
+            constant(i, j, tt);
+        }
+    return d;
+}
+
+// The checks of 1 setting (an instance and multipliers) at each of its split times, with the option at 0, 1 and 2.
+void bound_setting(Tally &t, BoundTally &bt, const ex::Instance &I, const ex::Duals &D, const Reference &ref, const std::vector<Q> &Ts, const std::string &tag, int s, int n) {
+    bool setting_bad = false, setting_violates = false;
+    ++bt.settings;
+    auto mismatch = [&](const std::string &what) {
+        ++t.min_mismatches, ++bt.bad, setting_bad = true;
+        if (bt.bad <= 5) std::cerr << "BOUND MISMATCH " << tag << ": " << what << '\n';
+    };
+    for (std::size_t k = 0; k < Ts.size(); ++k) {
+        const std::string at = " at T=" + Ts[k].get_str();
+        std::optional<Q> delta0;
+        for (int mode = 0; mode <= 2; ++mode) {
+            const bool audited = mode > 0 && (k == static_cast<std::size_t>(s) % Ts.size() || k == static_cast<std::size_t>(s + 3) % Ts.size());
+            std::vector<std::vector<int>> crossing, drops;
+            ex::Options o;
+            o.split = Ts[k];
+            o.backward_bound = mode;
+            if (audited) {
+                o.on_crossing = [&](const std::vector<int> &p) { crossing.push_back(p); };
+                o.on_backward_drop = [&](const std::vector<int> &p) { drops.push_back(p); };
+            }
+            const std::string in = at + " option " + std::to_string(mode);
+            ex::Result res;
+            try {
+                res = ex::price(I, D, o);
+            } catch (const std::exception &e) {
+                mismatch(std::string("exception") + in + ": " + e.what());
+                continue;
+            }
+            ++t.checks, ++bt.passes;
+            const std::size_t m = static_cast<std::size_t>(mode);
+            const ex::Counters &c = res.counters;
+            bt.created[m] += c.bw_created, bt.dropping[m] += c.bw_pruned > 0, bt.dropped[m] += c.bw_pruned;
+            bt.alone[m] += c.bw_pruned > 0 && c.pruned == 0 && c.join_pruned == 0;
+            if (res.status != ex::Status::finished) { mismatch("not finished" + in); continue; }
+            if (mode == 0 && c.bw_pruned != 0) mismatch("a backward label was dropped with the option off" + in);
+            if (c.bw_pruned < 0 || c.bw_pruned > c.bw_created) mismatch("more backward labels dropped than created" + in);
+            const bool dropped = c.pruned > 0 || c.join_pruned > 0 || c.bw_pruned > 0;
+            std::optional<Q> expected = ref.min;
+            if (dropped && (!expected || *expected > 0)) expected = Q(0);
+            if (res.min_rc != expected) { mismatch("min " + str(res.min_rc) + " expected " + str(expected) + in); continue; }
+            if (mode == 0) delta0 = delta_of(res.min_rc);
+            else if (res.min_rc && delta0 && delta_of(res.min_rc) != delta0) mismatch("Delta depends on the option" + in);
+            if (res.min_rc && *res.min_rc < 0) {
+                bt.negative_min += mode > 0;
+                auto it = ref.rc.find(res.best_route);
+                if (it == ref.rc.end() || it->second != *res.min_rc) mismatch("best route does not re-evaluate to the minimum" + in);
+            }
+            std::set<std::vector<int>> seen;
+            for (const auto &[route, rc] : res.negatives) {
+                auto it = ref.rc.find(route);
+                if (it == ref.rc.end() || it->second != rc || !seen.insert(route).second) { mismatch("negative route wrong or repeated" + in); break; }
+            }
+            if (audited) {
+                if (static_cast<long long>(drops.size()) != c.bw_pruned || static_cast<long long>(crossing.size()) > c.crossing)
+                    t.fail(tag + " the hooks of the backward bound disagree with the counters" + in);
+                Audit a(I, D, Ts[k], drops, 1500);
+                a.run(crossing);
+                ++bt.audits, bt.values += a.values, bt.truncated += a.truncated, bt.violations += a.violations;
+                if (a.inconsistent) t.fail(tag + " a crossing label reported by the pass has no crossing departure" + in);
+                if (a.violations > 0) {
+                    setting_violates = true;
+                    t.audit_violations += a.violations;
+                    if (bt.violating_settings < 5) std::cerr << "BOUND AUDIT " << tag << in << ": " << a.violations << " negative values behind dropped labels\n";
+                }
+            }
+        }
+    }
+    // Without dominance the option does nothing: no drop, the minimum itself and every negative route.
+    if (n <= 6) {
+        ex::Options o;
+        o.dominance = false;
+        o.split = Ts[static_cast<std::size_t>(s) % Ts.size()];
+        o.backward_bound = 1 + s % 2;
+        const ex::Result res = ex::price(I, D, o);
+        ++t.checks, ++bt.inert;
+        if (res.status != ex::Status::finished || res.counters.bw_pruned != 0 || res.counters.pruned != 0 || res.counters.join_pruned != 0 || res.min_rc != ref.min || res.negative_count != ref.negatives)
+            mismatch("without dominance the option must drop nothing and the pass must find the minimum and every negative route");
+    }
+    bt.bad_settings += setting_bad, bt.violating_settings += setting_violates;
+}
+
+void print_bound_tally(const std::string &name, const BoundTally &bt) {
+    std::cout << name << ": " << bt.instances << " instances (" << bt.zero_demand << " with a zero demand), " << bt.settings << " settings, " << bt.passes << " passes, " << bt.inert
+              << " passes without dominance\n";
+    for (std::size_t m = 0; m <= 2; ++m)
+        std::cout << name << " option " << m << ": " << bt.created[m] << " backward labels created, " << bt.dropped[m] << " dropped on " << bt.dropping[m] << " passes, the only drop on " << bt.alone[m]
+                  << " passes\n";
+    std::cout << name << ": " << bt.negative_min << " negative minima with the option on, " << bt.bad << " mismatches on " << bt.bad_settings << " settings\n";
+    std::cout << name << " audit: " << bt.audits << " passes audited, " << bt.values << " values recomputed, " << bt.truncated << " audits stopped at their limit, " << bt.violations << " violations on "
+              << bt.violating_settings << " settings\n";
+}
+
+void backward_bound_gates(Tally &t) {
+    // The seeds, 1 to 240 unless KAYROS_EXACT_BOUND_SEEDS gives "first last".
+    int first = 1, last = 240;
+    if (const char *e = std::getenv("KAYROS_EXACT_BOUND_SEEDS")) {
+        const std::string v = e;
+        const std::size_t sp = v.find(' ');
+        first = std::atoi(v.c_str());
+        last = sp == std::string::npos ? first : std::atoi(v.c_str() + sp + 1);
+    }
+    BoundTally bt;
+    for (int seed = first; seed <= last; ++seed) {
+        Rng r{static_cast<std::uint64_t>(seed) * 7046029254386353131ULL};
+        const int n = 5 + seed % 5;  // 5 to 9 customers
+        const Data d = bound_instance(r, seed, n);
+        const ex::Instance I = build(d);
+        const Brute b = brute_force(d);
+        ++bt.instances;
+        bool zero = false;
+        for (const ex::CustomerInput &c : d.cust) zero = zero || c.demand == 0;
+        bt.zero_demand += zero;
+        const std::vector<Q> Ts = split_times(r, d);
+        for (int s = 0; s < 8; ++s) {
+            const ex::Duals D = bound_duals(r, b, n, s);
+            bound_setting(t, bt, I, D, reference(b, D), Ts, "backward bound seed " + std::to_string(seed) + " setting " + std::to_string(s), s, n);
+        }
+    }
+    std::cout << "backward bound: seeds " << first << " to " << last << '\n';
+    print_bound_tally("backward bound", bt);
+    // The chain instances, 1 for 4 seeds of the range, 5 to 8 customers. Setting s gives the route of the chain the reduced cost rc[s].
+    BoundTally ct;
+    const std::array<Q, 6> rcs{Q(-1), Q(-1, 2), Q(-1, 64), Q(0), Q(1, 2), Q(-3)};
+    long long tight = 0;
+    for (int seed = first; seed <= last; ++seed) {
+        if (seed % 4 != 0) continue;
+        Rng r{static_cast<std::uint64_t>(seed) * 0x9E3779B97F4A7C15ULL + 7};
+        const int n = 5 + (seed / 4) % 4;
+        std::vector<int> order;
+        std::vector<double> own;
+        double head = 0;
+        const Data d = chain_instance(r, n, (seed / 4) % 2 == 1, order, own, head);
+        const ex::Instance I = build(d);
+        const Brute b = brute_force(d);
+        ++ct.instances, ct.zero_demand += d.cust[0].demand == 0;
+        const std::vector<Q> Ts = split_times(r, d);
+        for (std::size_t s = 0; s < rcs.size(); ++s) {
+            ex::Duals D;
+            D.pi.assign(static_cast<std::size_t>(n) + 1, Q(0));
+            for (int v = 1; v <= n; ++v) D.pi[static_cast<std::size_t>(v)] = Q(own[static_cast<std::size_t>(v)]) + (Q(head) - rcs[s]) / n;
+            const Reference ref = reference(b, D);
+            auto it = ref.rc.find(order);
+            if (it == ref.rc.end() || it->second != rcs[s]) t.fail("chain seed " + std::to_string(seed) + ": the route of the chain does not have the reduced cost of the setting");
+            tight += ref.min && *ref.min == rcs[s];
+            bound_setting(t, ct, I, D, ref, Ts, "chain seed " + std::to_string(seed) + " setting " + std::to_string(s), static_cast<int>(s), n);
+        }
+    }
+    print_bound_tally("chain", ct);
+    std::cout << "chain: the route of the chain is the minimum on " << tight << " settings\n";
 }
 
 // A limit stops the split pass in either half or in the join: status unresolved, no minimum, the limit reported, and every negative route returned is genuine.
@@ -1551,6 +1888,23 @@ void join_audit_gates(Tally &t) {
 
 int main() {
     Tally t;
+    // KAYROS_EXACT_ONLY_BOUND_GATE runs the block of the backward bound alone, so that ranges of seeds can run side by side.
+    if (std::getenv("KAYROS_EXACT_ONLY_BOUND_GATE")) {
+        try {
+            backward_bound_gates(t);
+        } catch (const std::exception &e) {
+            std::cerr << "exception: " << e.what() << '\n';
+            return 3;
+        }
+        std::cout << t.checks << " checks, " << t.other_failures << " other failures, " << t.min_mismatches << " minimum mismatches, " << t.audit_violations << " audit violations\n";
+#ifdef KAYROS_EXACT_MUTANT_TEST
+        const long long caught = t.min_mismatches + t.audit_violations;
+        std::cout << (t.other_failures == 0 && caught > 0 ? "mutant caught\n" : caught == 0 ? "MUTANT SURVIVED\n" : "unexpected failures besides the minimum\n");
+        return t.other_failures == 0 && caught > 0 ? 0 : caught == 0 ? 1 : 2;
+#else
+        return t.other_failures == 0 && t.min_mismatches == 0 && t.audit_violations == 0 ? 0 : 1;
+#endif
+    }
     try {
 #ifndef KAYROS_EXACT_MUTANT_TEST  // the mutation check counts minima only (criterion 2)
         curve_gates(t);
@@ -1571,6 +1925,9 @@ int main() {
         split_gates(t);
         std::cout << "split minimum mismatches: " << t.min_mismatches - before << '\n';
         join_audit_gates(t);
+        before = t.min_mismatches;
+        backward_bound_gates(t);
+        std::cout << "backward bound minimum mismatches: " << t.min_mismatches - before << ", audit violations: " << t.audit_violations << '\n';
 #ifndef KAYROS_EXACT_MUTANT_TEST
         split_limit_gates(t);
 #endif
@@ -1581,13 +1938,13 @@ int main() {
     std::cout << "pruning: labels dropped on " << t.pruning_settings << " G3 settings (" << t.pruned_labels << " labels), "
               << t.pruning_negative << " of them with a negative minimum\n";
     std::cout << t.checks << " checks, " << t.other_failures << " other failures, " << t.min_mismatches << " minimum mismatches, " << t.curve_mismatches << " curve mismatches, "
-              << t.join_mismatches << " join audit mismatches\n";
+              << t.join_mismatches << " join audit mismatches, " << t.audit_violations << " audit violations\n";
 #ifdef KAYROS_EXACT_MUTANT_TEST
-    const long long caught = t.min_mismatches + t.curve_mismatches + t.join_mismatches;
+    const long long caught = t.min_mismatches + t.curve_mismatches + t.join_mismatches + t.audit_violations;
     if (t.other_failures == 0 && caught > 0) { std::cout << "mutant caught\n"; return 0; }
     std::cout << (caught == 0 ? "MUTANT SURVIVED\n" : "unexpected failures besides the minimum\n");
     return caught == 0 ? 1 : 2;
 #else
-    return t.other_failures == 0 && t.min_mismatches == 0 && t.curve_mismatches == 0 && t.join_mismatches == 0 ? 0 : 1;
+    return t.other_failures == 0 && t.min_mismatches == 0 && t.curve_mismatches == 0 && t.join_mismatches == 0 && t.audit_violations == 0 ? 0 : 1;
 #endif
 }

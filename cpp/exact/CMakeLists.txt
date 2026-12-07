@@ -95,6 +95,25 @@ kayros_exact_mutant(join_bound_next_arc "const Q base = a + I.mt[u * N + v];" "c
 kayros_exact_mutant(join_bound_largest_travel "const Q base = a + I.mt[u * N + v];" "const Q base = a + [&] { const td::Arc &e = *I.a(u, v); td::Map d{{e.start(), e.start(), e.start()}, {e.end(), e.end(), e.end()}}; Q m = I.mt[u * N + v]; for (const auto &k : td::compose(d, e)) m = std::max({m, Q(k.at - k.x), Q(k.right - k.x)}); return m; }();")
 # The backward labels of a successor scanned by decreasing key, so that the first pair whose bound reaches 0 stops the scan before pairs of lower bound.
 kayros_exact_mutant(join_scan_order "return x.first < y.first || (x.first == y.first && x.second < y.second);" "return x.first > y.first || (x.first == y.first && x.second < y.second);")
+# Mutants of the backward bound of the split pass, caught by the block of the backward bound on the minimum, and counted by its audit. Each makes the bound larger than some value that it must bound, or breaks the contract. A mutant that only weakens the bound (a cut penalty left out, a service time left out, a strict test for the drop) is sound, and no gate on the minimum can catch it.
+kayros_exact_mutant(bb_sign "I.mt[x * N + v] + I.service[x] - pi[x] + (second ? G2[e] : G1[e])" "I.mt[x * N + v] + I.service[x] + pi[x] + (second ? G2[e] : G1[e])")
+kayros_exact_mutant(bb_wrong_side "g = std::max(g, second ? G2[e] : G1[e]);" "g = std::max(g, B1[e]);")
+kayros_exact_mutant(bb_cut_once "const Q key = min_duration(b.f) - b.p + b.cp;" "Q key = min_duration(b.f) - b.p + b.cp; for (std::size_t c = 0; c < cuts.size(); ++c) if (b.cnt[c] == 1) key += w[c];")
+kayros_exact_mutant(bb_exact_fit "if (x != 0 && d <= r) {" "if (x != 0 && d < r) {")
+kayros_exact_mutant(bb_depot_source "if (L[fid].alive) sources.push_back(" "if (L[fid].alive && u != 0) sources.push_back(")
+kayros_exact_mutant(bb_end_depot "const bool second = succ != 0 && P1[e] == succ;" "const bool second = P1[e] == succ;")
+kayros_exact_mutant(bb_two_cycle_term "const bool second = succ != 0 && P1[e] == succ;" "const bool second = true;")
+kayros_exact_mutant(bb_two_cycle_recursion "const bool second = P1[e] == v;" "const bool second = P1[e] != v;")
+kayros_exact_mutant(bb_source_load "if (have[e - 1] && (!have[e] || src[e - 1] < src[e])) src[e] = src[e - 1], have[e] = 1;" "{}")
+kayros_exact_mutant(bb_travel "c = Q(src[x * (R + 1) + r] + I.mt[x * N + v]);" "c = Q(src[x * (R + 1) + r] + I.mt[x * N + v] + 1);")
+kayros_exact_mutant(bb_knapsack_items "if (b.U[x] || !(kback[x] > 0)) continue;" "continue;")
+kayros_exact_mutant(bb_knapsack_side "kback[x] = pi[x] - I.service[x] - out[x];" "kback[x] = kval[x];")
+kayros_exact_mutant(bb_knapsack_multiplier "Q g = *ksource - gain - lambda * integer(rem);" "Q g = *ksource - gain;")
+kayros_exact_mutant(bb_knapsack_zero_demand "if (I.dem[x] == 0) gain += kback[x];" "if (I.dem[x] == 0) continue;")
+kayros_exact_mutant(bb_knapsack_longest "if (allowed(u, y) && (!has_out[u] || I.mt[u * N + y] < out[u])) out[u]" "if (allowed(u, y) && (!has_out[u] || I.mt[u * N + y] > out[u])) out[u]")
+kayros_exact_mutant(bb_knapsack_source "if (has_out[s.u] && (!ksource || s.a + out[s.u] < *ksource)) ksource" "if (has_out[s.u] && (!ksource || s.a + out[s.u] > *ksource)) ksource")
+kayros_exact_mutant(bb_threshold "if (!lb || *lb >= 0) {" "if (!lb || *lb >= -1) {")
+kayros_exact_mutant(bb_contract " || P.res.counters.bw_pruned > 0" "")
 
 # Mutants of the curve operations (curves.cpp), linked with the unmutated pass. The test built on a mutant exits 0 when a check of the curve operations against brute-force evaluation fails or a minimum differs.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${KAYROS_EXACT_DIR}/curves.cpp)
