@@ -6,7 +6,7 @@
 //     routes of an independent brute force over all sequences, with equal costs.
 // G3  with dominance on, the minimum reduced cost equals that of the brute force, on random multipliers, cuts and forbidden arcs, and on 5 hand-made cases. When the completion bound dropped a label, the expected value is the minimum if it is negative and 0 otherwise (contract in exact_pricing.h). A second random block (bound gate) draws positive demands, a binding capacity, demands with a common divisor on some instances, and multipliers scaled so that the minimum is just below 0, at 0 or just above 0, which is where a completion bound that is too strong changes the minimum.
 // C   the curve operations of curves.h against a brute-force evaluation in rationals, at every knot, at midpoints and at the ends of the domains, on random maps with jumps and plateaus and on constructed ones.
-// B   the backward bound of the split pass (Options.backward_bound 1 and 2) on its own random block of 5 to 9 customers, at 7 split times per setting, with multipliers that include negative ones and ones scaled to minima just below 0, at 0 and just above 0. The minimum must follow the contract of G3 against the brute force, with a dropped backward label counting as a drop, and Delta must not depend on the option. Without dominance the option must drop nothing. An audit recomputes, for backward labels dropped by the bound, the values that the join would have computed with them, from the leg code alone, and counts the negative ones.
+// B   the backward bound of the split pass (Options.backward_bound 1 and 2) on its own random block of 5 to 9 customers and on chain instances where the bound is tight, at 7 split times per setting, with multipliers that include negative ones and ones scaled to minima just below 0, at 0 and just above 0. The minimum must follow the contract of G3 against the brute force, with a dropped backward label counting as a drop, and Delta must not depend on the option. Without dominance the option must drop nothing. An audit recomputes, for backward labels dropped by the bound, the values that the join would have computed with them, from the leg code alone, and counts the negative ones. The audit is calibrated on passes without dominance: its values must be values that the pass reports, and the reduced costs of the brute force at a split time below every departure.
 // S   the split pass on the settings of G3 (hand-made cases, random block, bound gate), at 7 split times per setting: 0, the horizon end, a value below the first knot of the ATFs, a knot of an arc, a window opening, a window closing and a random rational. The minimum must follow the same contract as G3, the best route must re-evaluate to a negative minimum, every negative route returned must be distinct with its exact reduced cost, and Delta must equal that of the forward pass. With dominance off, the split pass must find the minimum itself and, at zero multipliers, every feasible route with its duration as the least value it reports for that route.
 // J   the join of the split pass against a reference built in this file, in which no label is dropped: on every setting the computations that the pass reports must lie within the completions of the reference and its pairs whose bound (as exact_pricing.h states it) is below 0, and when no label was dominated or dropped by the completion bound they must be exactly these. Every pair has a reduced cost at least its bound, and every route of negative reduced cost is reported at its reduced cost. See the comment of the block.
 //
@@ -1018,6 +1018,7 @@ struct BoundTally {
     // Per value of the option (0, 1, 2): backward labels created, passes that dropped a backward label, backward labels dropped, passes where the backward bound was the only drop.
     std::array<long long, 3> created{}, dropping{}, dropped{}, alone{};
     long long audits = 0, values = 0, truncated = 0, violations = 0, violating_settings = 0;
+    long long calibrated = 0, calibrated_whole = 0, calibration_misses = 0;
 };
 
 // Audit of the backward bound on 1 pass. For each crossing label F that was alive at the end of the forward half, each backward label S dropped by the bound, and each sequence W of customers such that F, W, S is elementary, within the capacity and on allowed arcs, the value that the join would compute is recomputed with the leg code alone. The crossing map of F is rebuilt from its path (each earlier label keeps the departures whose ready time is at most T, the last one those whose ready time is at least T), then extended through W, through S and back to the depot. A value below 0 is a violation: the bound dropped a label that holds a negative value. The sequences W are taken by increasing length, and the audit stops after limit values.
@@ -1044,13 +1045,14 @@ struct Audit {
     }
     bool ok(int i, int j) const { return I.a(i, j) && !forb.count({i, j}); }
 
-    void value(const std::vector<int> &F, const std::vector<int> &W, const std::vector<int> &S, ex::Map h, int last) {
+    // The value of the join for the crossing label of path F and map h at its last vertex, and the customers W then S after it. None when no departure of h can run them.
+    std::optional<Q> join_value(const std::vector<int> &F, const std::vector<int> &W, const std::vector<int> &S, ex::Map h, int last) const {
         int v = last;
         for (int x : S) {
-            if (!ex::extend_curve(I, h, v, x)) return;
+            if (!ex::extend_curve(I, h, v, x)) return std::nullopt;
             v = x;
         }
-        if (!ex::extend_curve(I, h, v, 0)) return;
+        if (!ex::extend_curve(I, h, v, 0)) return std::nullopt;
         std::vector<int> route = F;
         route.insert(route.end(), W.begin(), W.end());
         route.insert(route.end(), S.begin(), S.end());
@@ -1061,8 +1063,14 @@ struct Audit {
             for (int x : route) hits += x == D.cuts[c][0] || x == D.cuts[c][1] || x == D.cuts[c][2];
             if (hits >= 2) rc -= D.sigma[c];
         }
+        return rc;
+    }
+
+    void value(const std::vector<int> &F, const std::vector<int> &W, const std::vector<int> &S, const ex::Map &h, int last) {
+        const std::optional<Q> rc = join_value(F, W, S, h, last);
+        if (!rc) return;
         ++values;
-        if (rc < 0) ++violations;
+        if (*rc < 0) ++violations;
         if (values >= limit) truncated = true;
     }
 
@@ -1088,14 +1096,16 @@ struct Audit {
         }
     }
 
-    void run(const std::vector<std::vector<int>> &crossing) {
-        struct Start {
-            const std::vector<int> *path;
-            ex::Map f;
-            ex::Bits used;
-            long long load;
-            int last;
-        };
+    struct Start {
+        const std::vector<int> *path;
+        ex::Map f;
+        ex::Bits used;
+        long long load;
+        int last;
+    };
+
+    // The crossing map of each crossing label, rebuilt from its path.
+    std::vector<Start> rebuild(const std::vector<std::vector<int>> &crossing) {
         std::vector<Start> starts;
         for (const auto &F : crossing) {
             Start s{&F, ex::initial_curve(I), {}, 0, 0};
@@ -1103,7 +1113,7 @@ struct Audit {
             else td::restrict_upper(s.f, T);
             for (std::size_t k = 0; k < F.size() && !s.f.empty(); ++k) {
                 const std::size_t x = static_cast<std::size_t>(F[k]);
-                if (!ex::extend_curve(I, s.f, s.last, F[k])) break;
+                if (!ex::extend_curve(I, s.f, s.last, F[k])) { s.f.clear(); break; }
                 if (k + 1 < F.size()) td::restrict_upper(s.f, T);
                 else ex::restrict_lower_value(s.f, T);
                 s.used[x] = true, s.load += I.dem[x], s.last = F[k];
@@ -1111,12 +1121,46 @@ struct Audit {
             if (s.f.empty()) { inconsistent = true; continue; }  // the pass reported a crossing label that has no crossing departure
             starts.push_back(std::move(s));
         }
+        return starts;
+    }
+
+    void run(const std::vector<std::vector<int>> &crossing) {
+        const std::vector<Start> starts = rebuild(crossing);
         if (dropped.empty()) return;
         for (std::size_t depth = 0; depth < static_cast<std::size_t>(I.n) && !truncated; ++depth)
             for (const Start &s : starts) {
                 std::vector<int> W;
                 walk(*s.path, W, s.used, s.load, s.f, s.last, depth);
             }
+    }
+
+    // Calibration of the audit against the pass, for a pass without dominance. reported holds, for each route that the pass computed, the reduced costs that it reported for it. For each crossing label F and each reported route that starts with the path of F and has at least 1 customer after it, the value that the audit computes for F and the rest of the route, when there is one, must be among the values reported for that route. Returns the number of values compared and adds to misses those that the pass did not report.
+    long long calibrate(const std::vector<std::vector<int>> &crossing, const std::map<std::vector<int>, std::set<Q>> &reported, long long &misses) {
+        long long compared = 0;
+        for (const Start &s : rebuild(crossing))
+            for (const auto &[route, rcs] : reported) {
+                const std::vector<int> &F = *s.path;
+                if (route.size() <= F.size() || !std::equal(F.begin(), F.end(), route.begin())) continue;
+                const std::vector<int> S(route.begin() + static_cast<long>(F.size()), route.end());
+                const std::optional<Q> rc = join_value(F, {}, S, s.f, s.last);
+                if (!rc) continue;
+                ++compared;
+                if (!rcs.count(*rc)) ++misses;
+            }
+        return compared;
+    }
+
+    // The audit against the brute force, for a split time below every departure: the only crossing label is the depot label with every departure, so the value that the audit computes for it and a route must be the reduced cost of the route. Returns the number of routes compared and adds the differences to misses.
+    long long calibrate_whole(const std::vector<std::vector<int>> &crossing, const Reference &ref, long long &misses) {
+        if (crossing.size() != 1 || !crossing[0].empty()) return ++misses, 0;
+        const std::vector<Start> starts = rebuild(crossing);
+        if (starts.size() != 1) return ++misses, 0;
+        long long compared = 0;
+        for (const auto &[route, rc] : ref.rc) {
+            ++compared;
+            if (join_value({}, {}, route, starts[0].f, 0) != std::optional<Q>(rc)) ++misses;
+        }
+        return compared;
     }
 };
 
@@ -1261,16 +1305,34 @@ void bound_setting(Tally &t, BoundTally &bt, const ex::Instance &I, const ex::Du
             }
         }
     }
-    // Without dominance the option does nothing: no drop, the minimum itself and every negative route.
+    // Without dominance the option does nothing: no drop, the minimum itself and every negative route. The same pass calibrates the audit: the values that the audit computes must be values that the pass reported, and at a split time below every departure (Ts[2] = -1) they must be the reduced costs of the brute force.
     if (n <= 6) {
-        ex::Options o;
-        o.dominance = false;
-        o.split = Ts[static_cast<std::size_t>(s) % Ts.size()];
-        o.backward_bound = 1 + s % 2;
-        const ex::Result res = ex::price(I, D, o);
-        ++t.checks, ++bt.inert;
-        if (res.status != ex::Status::finished || res.counters.bw_pruned != 0 || res.counters.pruned != 0 || res.counters.join_pruned != 0 || res.min_rc != ref.min || res.negative_count != ref.negatives)
-            mismatch("without dominance the option must drop nothing and the pass must find the minimum and every negative route");
+        for (int whole = 0; whole <= 1; ++whole) {
+            const Q &Tc = whole ? Ts[2] : Ts[static_cast<std::size_t>(s) % Ts.size()];
+            std::vector<std::vector<int>> crossing;
+            std::map<std::vector<int>, std::set<Q>> reported;
+            ex::Options o;
+            o.dominance = false;
+            o.split = Tc;
+            o.backward_bound = 1 + s % 2;
+#ifndef KAYROS_EXACT_MUTANT_TEST  // the mutation check counts minima and audit violations only
+            o.on_crossing = [&](const std::vector<int> &p) { crossing.push_back(p); };
+            o.on_route = [&](const std::vector<int> &route, const Q &, const Q &rc) { reported[route].insert(rc); };
+#endif
+            const ex::Result res = ex::price(I, D, o);
+            ++t.checks, ++bt.inert;
+            if (res.status != ex::Status::finished || res.counters.bw_pruned != 0 || res.counters.pruned != 0 || res.counters.join_pruned != 0 || res.min_rc != ref.min || res.negative_count != ref.negatives)
+                mismatch("without dominance the option must drop nothing and the pass must find the minimum and every negative route");
+#ifndef KAYROS_EXACT_MUTANT_TEST
+            const std::vector<std::vector<int>> none;
+            Audit a(I, D, Tc, none, 0);
+            long long misses = 0;
+            bt.calibrated += a.calibrate(crossing, reported, misses);
+            if (whole) bt.calibrated_whole += a.calibrate_whole(crossing, ref, misses);
+            bt.calibration_misses += misses;
+            if (misses > 0 || a.inconsistent) t.fail(tag + " the audit computes a value that the pass without dominance does not report, at T=" + Tc.get_str());
+#endif
+        }
     }
     bt.bad_settings += setting_bad, bt.violating_settings += setting_violates;
 }
@@ -1284,6 +1346,8 @@ void print_bound_tally(const std::string &name, const BoundTally &bt) {
     std::cout << name << ": " << bt.negative_min << " negative minima with the option on, " << bt.bad << " mismatches on " << bt.bad_settings << " settings\n";
     std::cout << name << " audit: " << bt.audits << " passes audited, " << bt.values << " values recomputed, " << bt.truncated << " audits stopped at their limit, " << bt.violations << " violations on "
               << bt.violating_settings << " settings\n";
+    std::cout << name << " audit calibration: " << bt.calibrated << " values found among those of the pass without dominance, " << bt.calibrated_whole << " routes equal to the brute force at a split time below every departure, "
+              << bt.calibration_misses << " misses\n";
 }
 
 void backward_bound_gates(Tally &t) {
