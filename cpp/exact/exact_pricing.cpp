@@ -178,11 +178,17 @@ struct Pricer {
     std::vector<std::vector<int>> cbucket, bbucket;
     std::deque<Label> B;
     std::set<std::vector<int>> negative;
+    // Tables of the backward bound, built by build_backward_bounds when the backward half starts and described there.
+    std::vector<Q> kback, G1, G2;
+    std::optional<Q> ksource;
+    std::vector<int> P1;
+    std::vector<char> has2;
 
     Pricer(const Instance &I, const Duals &d, const Options &o)
         : I(I), opt(o), pi(d.pi), cuts(d.cuts), forbid((I.n + 1) * (I.n + 1), false), bucket(I.n + 1), cuts_of(I.n + 1),
           T(o.split), cbucket(I.n + 1), bbucket(I.n + 1) {
         if (T) T->canonicalize();
+        if (o.backward_bound < 0 || o.backward_bound > 2) throw std::invalid_argument("backward_bound must be 0, 1 or 2");
         if (pi.size() != static_cast<std::size_t>(I.n + 1)) throw std::invalid_argument("pi must have n+1 entries");
         for (Q &x : pi) x.canonicalize();  // GMP compares canonical rationals only
         if (d.sigma.size() != cuts.size()) throw std::invalid_argument("one sigma per cut");
@@ -494,6 +500,113 @@ struct Pricer {
         return value_dominated(L.f, M.f, (M.cp + penalty(M, L) - M.p) - (L.cp - L.p));
     }
 
+    // Backward bound (Options.backward_bound 1 or 2, split pass with dominance on).
+    //
+    // Write key(b) = min_duration - p + cp for a backward label b at v, and a(F) = min_duration - p + cp for a crossing label F at u. A prefix of b is a crossing label F alive at the end of the forward half, followed by customers w_1, ..., w_k (k >= 0) that backward extensions put in front of b, such that F, w_1, ..., w_k, b is elementary, within the capacity and on allowed arcs. The value that the join computes for F and the backward label of w_1, ..., w_k, b is at least a(F) + nu + key(b), with nu = mt(u, w_1) + the sum over i of (s_wi - pi_wi + mt(w_i, w_i+1)) and w_k+1 = v. The duration splits into the part of F, the legs (travel >= mt, waiting >= 0) and the part of b, and since the 2 sides are disjoint and a cut has 3 customers, no cut is paid by both sides. The tables below bound a(F) + nu from below over the prefixes.
+    //
+    // A source is a vertex u, a load and a value a. With backward_bound 2 the sources are the crossing labels alive now, each with its vertex, its load and a(F). No crossing label is created or discarded after the forward half, and the join reads these labels only. With backward_bound 1 the only source is the start depot with load 0 and value 0. a(F) is at least the value nu of the path of F from that source (travel >= mt, waiting >= 0, cp >= 0), so the walk is then the whole route before v.
+    //
+    // Precondition: the forward half has ended, and build_bounds has run (dominance on). Postcondition: ksource is the least a + (least travel of an allowed arc from u to a customer) over the sources, none when no source has such an arc. kback[x] = pi_x - s_x - (least travel of an allowed arc from x to a customer), 0 when x has no such arc. When gq > 0 (every demand positive and the table small enough), for a customer v and r units of capacity, G1[v, r] is at most a + nu for every source and every walk without 2-cycle from it into v whose load, source included, is at most r units, P1[v, r] is the vertex before v on a walk of value G1 (0 is the start depot), and G2[v, r] bounds those of these walks whose vertex before v is not P1. P1 = -1 when no such walk exists, and has2 = 0 when none has another vertex before v.
+    void build_backward_bounds() {
+        const int n = I.n, N = n + 1;
+        std::vector<Q> out(N);
+        std::vector<char> has_out(N, 0);
+        for (int u = 0; u <= n; ++u)
+            for (int y = 1; y <= n; ++y)
+                if (allowed(u, y) && (!has_out[u] || I.mt[u * N + y] < out[u])) out[u] = I.mt[u * N + y], has_out[u] = 1;
+        kback.assign(N, Q(0));
+        for (int x = 1; x <= n; ++x)
+            if (has_out[x]) kback[x] = pi[x] - I.service[x] - out[x];
+        struct Source {
+            int u;
+            long long q;
+            Q a;
+        };
+        std::vector<Source> sources;
+        if (opt.backward_bound == 1) sources.push_back({0, 0, Q(0)});
+        else
+            for (int u = 0; u <= n; ++u)
+                for (int fid : cbucket[u])
+                    if (L[fid].alive) sources.push_back({u, L[fid].q, Q(min_duration(L[fid].f) - L[fid].p + L[fid].cp)});
+        for (const Source &s : sources)
+            if (has_out[s.u] && (!ksource || s.a + out[s.u] < *ksource)) ksource = Q(s.a + out[s.u]);
+        if (gq == 0) return;  // without the tables of the completion bound, only the knapsack term is used
+        const long long R = Rq;
+        // src[u, r] is the least value of a source at u of load at most r units, set when have[u, r].
+        std::vector<Q> src(N * (R + 1));
+        std::vector<char> have(N * (R + 1), 0);
+        for (const Source &s : sources) {
+            const std::size_t e = s.u * (R + 1) + s.q / gq;  // a load is a sum of demands, so a multiple of gq, at most the capacity
+            if (!have[e] || s.a < src[e]) src[e] = s.a, have[e] = 1;
+        }
+        for (int u = 0; u <= n; ++u)
+            for (long long r = 1; r <= R; ++r) {
+                const std::size_t e = u * (R + 1) + r;
+                if (have[e - 1] && (!have[e] || src[e - 1] < src[e])) src[e] = src[e - 1], have[e] = 1;
+            }
+        G1.assign(N * (R + 1), Q(0)), G2 = G1, P1.assign(N * (R + 1), -1), has2.assign(N * (R + 1), 0);
+        // By increasing r. A customer x before v, of demand d >= 1 unit, reads the entries of r - d, already final.
+        for (long long r = 0; r <= R; ++r)
+            for (int v = 1; v <= n; ++v) {
+                std::optional<Q> b1, b2;
+                int p1 = -1;
+                for (int x = 0; x <= n; ++x) {
+                    if (!allowed(x, v)) continue;
+                    // The offer of x as the vertex before v: the least of a source at x and of a walk into x that does not come from v. Each vertex makes 1 offer, so b2 is the least offer of a vertex other than p1.
+                    std::optional<Q> c;
+                    if (have[x * (R + 1) + r]) c = Q(src[x * (R + 1) + r] + I.mt[x * N + v]);
+                    const long long d = I.dem[x] / gq;
+                    if (x != 0 && d <= r) {
+                        const std::size_t e = x * (R + 1) + (r - d);
+                        const bool second = P1[e] == v;
+                        if (second ? has2[e] != 0 : P1[e] >= 0) {
+                            const Q t = I.mt[x * N + v] + I.service[x] - pi[x] + (second ? G2[e] : G1[e]);
+                            if (!c || t < *c) c = t;
+                        }
+                    }
+                    if (!c) continue;
+                    if (!b1 || *c < *b1) b2 = b1, b1 = c, p1 = x;
+                    else if (!b2 || *c < *b2) b2 = c;
+                }
+                const std::size_t e = v * (R + 1) + r;
+                if (b1) G1[e] = *b1, P1[e] = p1;
+                if (b2) G2[e] = *b2, has2[e] = 1;
+            }
+    }
+
+    // A lower bound of every value that the join computes for a prefix of b, or none when b has no prefix. Precondition: build_backward_bounds has run, and b has its vertex, parent, load, set U, p, cp and map. The knapsack term counts each customer outside U_b at most once, by the Lagrangian bound of the fractional knapsack on the capacity left, valid for any lambda >= 0, with the item order of the completion bound. The table term reads the entry of v at the capacity left. The successor of v in b is visited by b, so it is not the vertex before v.
+    std::optional<Q> backward_bound(const Label &b) const {
+        if (!ksource) return std::nullopt;  // no source has an arc to a customer, so no label has a prefix
+        const Q key = min_duration(b.f) - b.p + b.cp;
+        const long long rem = I.cap - b.q;
+        std::vector<std::pair<double, int>> items;
+        Q gain = 0, lambda = 0;
+        for (int x = 1; x <= I.n; ++x) {
+            if (b.U[x] || !(kback[x] > 0)) continue;
+            if (I.dem[x] == 0) gain += kback[x];
+            else items.push_back({kback[x].get_d() / static_cast<double>(I.dem[x]), x});
+        }
+        std::sort(items.begin(), items.end(), [](const auto &a, const auto &c) { return a.first > c.first || (a.first == c.first && a.second < c.second); });
+        long long used = 0;
+        for (const auto &[ratio, x] : items) {
+            if (I.dem[x] > rem - used) { lambda = kback[x] / integer(I.dem[x]); break; }  // 0 <= used <= rem, no overflow
+            used += I.dem[x];
+        }
+        for (const auto &[ratio, x] : items) {
+            const Q t = kback[x] - lambda * integer(I.dem[x]);
+            if (t > 0) gain += t;
+        }
+        Q g = *ksource - gain - lambda * integer(rem);
+        if (gq > 0) {
+            const std::size_t e = b.v * (Rq + 1) + rem / gq;
+            const int succ = b.parent < 0 ? 0 : B[b.parent].v;  // 0 is the end depot, which is not the start depot of P1
+            const bool second = succ != 0 && P1[e] == succ;
+            if (second ? has2[e] == 0 : P1[e] < 0) return std::nullopt;  // no walk into v, so no prefix
+            g = std::max(g, second ? G2[e] : G1[e]);
+        }
+        return Q(key + g);
+    }
+
     // Backward half of the split pass, by levels of increasing number of customers. A label at u extends the label of its successor t, or the end depot (parent -1), by the leg (u, t). Its map is defined on the arrival times at u from max(T, lower bound of the departure) to the horizon end. An arrival after the horizon end leaves u after it, so none is lost.
     void backward() {
         phase = Phase::backward;
@@ -501,6 +614,12 @@ struct Pricer {
         if (hi < lo) return;
         Map id{{lo, lo, lo}};
         if (hi > lo) id.push_back({hi, hi, hi});
+        if (opt.on_crossing)
+            for (int u = 0; u <= I.n; ++u)
+                for (int fid : cbucket[u])
+                    if (L[fid].alive) opt.on_crossing(path(fid));
+        const bool bounded = opt.dominance && opt.backward_bound != 0;
+        if (bounded) build_backward_bounds();
         std::vector<std::vector<int>> level(I.n + 1);
         level[0].push_back(-1);
         Counters &st = res.counters;
@@ -528,6 +647,20 @@ struct Pricer {
                     for (int x = 1; x <= I.n; ++x)
                         if (!N.V[x] && N.q + I.dem[x] > I.cap) N.U[x] = true;
                     ++st.bw_created;
+                    // Dropped before any dominance test and before it is stored (backward bound), when no prefix exists or every value of the join with the label or with a label that extends it is at least 0.
+                    if (bounded) {
+                        const std::optional<Q> lb = backward_bound(N);
+                        if (!lb || *lb >= 0) {
+                            ++st.bw_pruned;
+                            if (opt.on_backward_drop) {
+                                std::vector<int> suffix{u};
+                                for (int x = pid; x >= 0; x = B[x].parent) suffix.push_back(B[x].v);
+                                opt.on_backward_drop(suffix);
+                            }
+                            if (limits_split(st.bw_created, 255)) break;
+                            continue;
+                        }
+                    }
                     std::vector<int> &K = bbucket[u];
                     if (opt.dominance) {
                         bool out = false;
@@ -690,7 +823,7 @@ Result price(const Instance &instance, const Duals &duals, const Options &option
         P.res.best_route.clear();
     } else {
         P.res.level = 0;
-        if ((P.res.counters.pruned > 0 || P.res.counters.join_pruned > 0) && (!P.res.min_rc || *P.res.min_rc > 0)) {
+        if ((P.res.counters.pruned > 0 || P.res.counters.join_pruned > 0 || P.res.counters.bw_pruned > 0) && (!P.res.min_rc || *P.res.min_rc > 0)) {
             P.res.min_rc = Q(0);  // a dropped label may lead to the minimum, which is then at least 0
             P.res.best_route.clear();
         }
