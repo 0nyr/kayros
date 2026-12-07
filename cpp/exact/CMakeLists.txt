@@ -81,6 +81,20 @@ kayros_exact_mutant(join_bound_cut_twice "min_duration(B[b].f) - B[b].p + B[b].c
 kayros_exact_mutant(crossing_vertex "if (!C.f.empty()) store_crossing(std::move(C));" "if (!C.f.empty() && C.v != 1) store_crossing(std::move(C));")
 kayros_exact_mutant(backward_side "const Q lo = std::max(*T, I.low), hi = I.hend;" "const Q lo = I.low, hi = std::min(*T, I.hend);")
 kayros_exact_mutant(backward_set_inclusion "M.q > L.q || (M.U & ~L.U).any()" "M.q > L.q")
+# Mutants of the bound of the join, caught by the audit of the join (J in test_exact_pricing.cpp), which compares the pairs that the join keeps with those whose bound, as the header states it, is below 0. The first keeps the pairs whose bound is exactly 0 and is sound, so no check on a minimum can catch it.
+kayros_exact_mutant(join_bound_strict "base + key >= 0" "base + key > 0")
+kayros_exact_mutant(join_bound_threshold "base + key >= 0" "base + key >= Q(-1, 1024)")
+kayros_exact_mutant(join_bound_crossing_sign "const Q a = min_duration(F.f) - F.p + F.cp;" "const Q a = min_duration(F.f) + F.p + F.cp;")
+kayros_exact_mutant(join_bound_backward_sign "min_duration(B[b].f) - B[b].p + B[b].cp, b}" "min_duration(B[b].f) + B[b].p + B[b].cp, b}")
+kayros_exact_mutant(join_bound_crossing_cut_twice "- F.p + F.cp;" "- F.p + F.cp + F.cp;")
+# The cut multiplier of every cut that the crossing side has met once, which the joined route pays only when the backward side meets the cut again.
+kayros_exact_mutant(join_bound_unpaid_cut "const Q a = min_duration(F.f) - F.p + F.cp;" "Q a = min_duration(F.f) - F.p + F.cp; for (std::size_t c = 0; c < cuts.size(); ++c) if (F.cnt[c] == 1) a += w[c];")
+kayros_exact_mutant(join_bound_reverse_arc "const Q base = a + I.mt[u * N + v];" "const Q base = a + I.mt[v * N + u];")
+kayros_exact_mutant(join_bound_next_arc "const Q base = a + I.mt[u * N + v];" "const Q base = a + I.mt[u * N + v % I.n + 1];")
+# The largest travel over the knots of the arc in place of the least.
+kayros_exact_mutant(join_bound_largest_travel "const Q base = a + I.mt[u * N + v];" "const Q base = a + [&] { const td::Arc &e = *I.a(u, v); td::Map d{{e.start(), e.start(), e.start()}, {e.end(), e.end(), e.end()}}; Q m = I.mt[u * N + v]; for (const auto &k : td::compose(d, e)) m = std::max({m, Q(k.at - k.x), Q(k.right - k.x)}); return m; }();")
+# The backward labels of a successor scanned by decreasing key, so that the first pair whose bound reaches 0 stops the scan before pairs of lower bound.
+kayros_exact_mutant(join_scan_order "return x.first < y.first || (x.first == y.first && x.second < y.second);" "return x.first > y.first || (x.first == y.first && x.second < y.second);")
 
 # Mutants of the curve operations (curves.cpp), linked with the unmutated pass. The test built on a mutant exits 0 when a check of the curve operations against brute-force evaluation fails or a minimum differs.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${KAYROS_EXACT_DIR}/curves.cpp)

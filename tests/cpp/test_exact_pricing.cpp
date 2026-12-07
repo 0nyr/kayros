@@ -7,13 +7,14 @@
 // G3  with dominance on, the minimum reduced cost equals that of the brute force, on random multipliers, cuts and forbidden arcs, and on 5 hand-made cases. When the completion bound dropped a label, the expected value is the minimum if it is negative and 0 otherwise (contract in exact_pricing.h). A second random block (bound gate) draws positive demands, a binding capacity, demands with a common divisor on some instances, and multipliers scaled so that the minimum is just below 0, at 0 or just above 0, which is where a completion bound that is too strong changes the minimum.
 // C   the curve operations of curves.h against a brute-force evaluation in rationals, at every knot, at midpoints and at the ends of the domains, on random maps with jumps and plateaus and on constructed ones.
 // S   the split pass on the settings of G3 (hand-made cases, random block, bound gate), at 7 split times per setting: 0, the horizon end, a value below the first knot of the ATFs, a knot of an arc, a window opening, a window closing and a random rational. The minimum must follow the same contract as G3, the best route must re-evaluate to a negative minimum, every negative route returned must be distinct with its exact reduced cost, and Delta must equal that of the forward pass. With dominance off, the split pass must find the minimum itself and, at zero multipliers, every feasible route with its duration as the least value it reports for that route.
+// J   the join of the split pass against a reference built in this file, in which no label is dropped: on every setting the computations that the pass reports must lie within the completions of the reference and its pairs whose bound (as exact_pricing.h states it) is below 0, and when no label was dominated or dropped by the completion bound they must be exactly these. Every pair has a reduced cost at least its bound, and every route of negative reduced cost is reported at its reduced cost. See the comment of the block.
 //
 // The brute force uses only the header (td::Arc, td::Customer, td::route_timing)
 // on the raw binary64 data. It shares no code with the pass.
 //
 // Exit code: 0 when every gate passes. Built against a mutated copy of the pass
 // (KAYROS_EXACT_MUTANT_TEST), it exits 0 only when a G3 or S result differs from the
-// brute force or a C check fails, i.e. when the gates catch the mutant, and 1 when the mutant survives.
+// brute force, a C check fails or a J check fails, i.e. when the gates catch the mutant, and 1 when the mutant survives.
 #include "exact/exact_pricing.h"
 
 #include <algorithm>
@@ -27,6 +28,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace ex = kayros::exact;
@@ -214,6 +216,7 @@ ex::Duals random_duals(Rng &r, int n) {
 struct Tally {
     long long checks = 0, other_failures = 0, min_mismatches = 0;
     long long curve_mismatches = 0;  // C checks that fail
+    long long join_mismatches = 0;   // J settings with a failed check
     long long pruning_settings = 0, pruning_negative = 0, pruned_labels = 0;  // power of G3 on the completion bound
     void fail(const std::string &what) {
         ++other_failures;
@@ -1128,6 +1131,422 @@ void split_limit_gates(Tally &t) {
     std::cout << "split limits: " << stopped << " stopped passes (" << by_label << " by labels, " << by_memory << " by memory, " << by_time << " by time)\n";
 }
 
+
+// ---------- J: audit of the join of the split pass ----------
+//
+// A reference of the split pass in which no label is dropped, built in the test from the public curve operations and the public fields of the Instance: the restricted and crossing parts of every elementary path from the depot, the backward map of every elementary suffix to the end depot, and every pair of the join (a crossing label at u, a backward label whose first customer v follows u by an arc, disjoint, within the capacity, with a nonempty composition). It does not depend on the multipliers, so it is built once per instance and split time. For each setting the test knows the duration and the reduced cost of every computation, and the lower bound of every pair as the header states it: min_duration - p + cp of the crossing label, plus mt(u, v), plus min_duration - p + cp of the backward label.
+//
+// Checks of one setting, with the computations that the pass reports through on_route.
+// - inclusion: the reported computations are, as a multiset, within the completions of the reference and its pairs whose bound is below 0 (all pairs without dominance). A pass with dominance only removes labels, so this holds on every setting. A join that keeps a pair whose bound is at least 0 fails it.
+// - equality: when the pass reports no dominated label, no backward label dominated and no label dropped by the completion bound, every label of the reference is alive, and the reported multiset must equal that set. A join that drops a pair whose bound is below 0 fails it, whatever the reduced cost of that pair.
+// - routes: every reported computation is a feasible route at a reduced cost at least its own, and on the settings of the equality check, every route of negative reduced cost is reported at exactly its reduced cost. This check uses the brute force only.
+// - lemma: every pair of the reference has a reduced cost at least its bound, so every pair that the join may drop (bound at least 0) has a reduced cost at least 0.
+// - reference: the least duration over the computations of the reference of a route is the duration of the brute force, and none is below it.
+// - minimum: the contract of exact_pricing.h, as in S.
+//
+// Settings per instance and split time: random multipliers, the least reduced cost scaled to -1/1024 and to 0, strongly negative multipliers on some customers, 1 pair with a bound of exactly 0 and of -1/1024, multipliers on some customers only with 1 pair at a bound of 0, no dominance, and multipliers under which a pair whose bound equals its reduced cost gives the least route at -1/1024 (a join that drops pairs whose bound is just below 0 misses that route, and only such a setting tells it apart from the exact bound).
+struct JSide {
+    std::vector<int> seq;  // the customers of the label, in route order
+    ex::Map f;
+    long long q = 0;
+    Q dmin;              // min_duration(f)
+    unsigned mask = 0;   // the customers of seq as bits
+};
+struct JComp {
+    std::vector<int> route;
+    Q dur;
+};
+struct JPair {
+    int c, b;
+    Q dur;
+};
+struct JRef {
+    std::vector<JSide> crossing, backward;
+    std::vector<JComp> completions;
+    std::vector<JPair> pairs;
+    long long empty_compositions = 0;
+};
+
+bool visits(const std::vector<int> &s, int v) { return std::find(s.begin(), s.end(), v) != s.end(); }
+unsigned mask_of(const std::vector<int> &s) {
+    unsigned m = 0;
+    for (int v : s) m |= 1u << v;
+    return m;
+}
+
+JRef join_reference(const ex::Instance &I, const Q &T) {
+    JRef R;
+    const int n = I.n;
+    auto has = [&](int i, int j) { return I.a(i, j) != nullptr; };
+    const ex::Map f0 = ex::initial_curve(I);
+    if (f0.empty()) return R;
+    auto complete = [&](const std::vector<int> &seq, const ex::Map &f) {
+        const int v = seq.back();
+        if (!has(v, 0)) return;
+        ex::Map g = f;
+        if (ex::extend_curve(I, g, v, 0)) R.completions.push_back({seq, ex::min_duration(g)});
+    };
+    // The crossing part of a new label is stored and completed, the restricted part is returned.
+    auto split = [&](const std::vector<int> &seq, long long q, const ex::Map &f) {
+        ex::Map C = f;
+        ex::restrict_lower_value(C, T);
+        if (!C.empty()) {
+            if (!seq.empty()) complete(seq, C);
+            R.crossing.push_back({seq, C, q, ex::min_duration(C), mask_of(seq)});
+        }
+        ex::Map Rf = f;
+        td::restrict_upper(Rf, T);
+        return Rf;
+    };
+    std::vector<int> seq;
+    std::function<void(long long, const ex::Map &)> forward = [&](long long q, const ex::Map &f) {
+        if (!seq.empty()) complete(seq, f);
+        const int u = seq.empty() ? 0 : seq.back();
+        for (int x = 1; x <= n; ++x) {
+            if (visits(seq, x) || q + I.dem[x] > I.cap || !has(u, x)) continue;
+            ex::Map g = f;
+            if (!ex::extend_curve(I, g, u, x)) continue;
+            seq.push_back(x);
+            const ex::Map r = split(seq, q + I.dem[x], g);
+            if (!r.empty()) forward(q + I.dem[x], r);
+            seq.pop_back();
+        }
+    };
+    const ex::Map r0 = split(seq, 0, f0);
+    if (!r0.empty()) forward(0, r0);
+    // Backward maps, from the arrival at the first customer on [max(T, low), hend] to the arrival at the end depot.
+    const Q lo = std::max(T, I.low), hi = I.hend;
+    if (!(hi < lo)) {
+        ex::Map id{{lo, lo, lo}};
+        if (hi > lo) id.push_back({hi, hi, hi});
+        auto leg = [&](int u, int t, ex::Map &g) {
+            g = id;
+            I.cust[u]->visit(g);
+            if (!g.empty()) td::restrict_upper(g, I.hend);
+            if (g.empty()) return false;
+            g = td::compose(g, *I.a(u, t));
+            if (t == 0 && I.close) td::restrict_upper(g, *I.close);
+            return !g.empty();
+        };
+        std::vector<int> suf;
+        std::function<void(long long, const ex::Map &)> backward = [&](long long q, const ex::Map &f) {
+            R.backward.push_back({suf, f, q, ex::min_duration(f), mask_of(suf)});
+            const int t = suf.front();
+            for (int u = 1; u <= n; ++u) {
+                if (visits(suf, u) || q + I.dem[u] > I.cap || !has(u, t)) continue;
+                ex::Map h;
+                if (!leg(u, t, h)) continue;
+                const ex::Map c = ex::compose_maps(h, f);
+                if (c.empty()) continue;
+                suf.insert(suf.begin(), u);
+                backward(q + I.dem[u], c);
+                suf.erase(suf.begin());
+            }
+        };
+        for (int u = 1; u <= n; ++u) {
+            if (I.dem[u] > I.cap || !has(u, 0)) continue;
+            ex::Map h;
+            if (!leg(u, 0, h)) continue;
+            suf = {u};
+            backward(I.dem[u], h);
+        }
+    }
+    std::vector<std::vector<int>> first(static_cast<std::size_t>(n + 1));  // backward labels by first customer
+    for (std::size_t b = 0; b < R.backward.size(); ++b) first[static_cast<std::size_t>(R.backward[b].seq.front())].push_back(static_cast<int>(b));
+    for (std::size_t c = 0; c < R.crossing.size(); ++c) {
+        const JSide &F = R.crossing[c];
+        const int u = F.seq.empty() ? 0 : F.seq.back();
+        ex::Map g = F.f;
+        td::restrict_upper(g, I.hend);
+        if (g.empty()) continue;
+        for (int v = 1; v <= n; ++v) {
+            if ((F.mask >> v & 1u) || !has(u, v)) continue;
+            const ex::Map arrival = td::compose(g, *I.a(u, v));
+            for (int b : first[static_cast<std::size_t>(v)]) {
+                const JSide &B = R.backward[static_cast<std::size_t>(b)];
+                if ((F.mask & B.mask) || B.q > I.cap - F.q) continue;
+                const ex::Map r = ex::compose_maps(arrival, B.f);
+                if (r.empty()) { ++R.empty_compositions; continue; }
+                R.pairs.push_back({static_cast<int>(c), b, ex::min_duration(r)});
+            }
+        }
+    }
+    return R;
+}
+
+std::vector<int> joined(const JRef &R, const JPair &p) {
+    std::vector<int> r = R.crossing[static_cast<std::size_t>(p.c)].seq;
+    for (int x : R.backward[static_cast<std::size_t>(p.b)].seq) r.push_back(x);
+    return r;
+}
+
+// p of a set of customers and the cut penalty that a route over them pays (cuts met at least twice).
+Q prize(const ex::Duals &D, const std::vector<int> &s) {
+    Q p = 0;
+    for (int v : s) p += D.pi[static_cast<std::size_t>(v)];
+    return p;
+}
+Q penalty(const ex::Duals &D, const std::vector<int> &s) {
+    Q w = 0;
+    for (std::size_t c = 0; c < D.cuts.size(); ++c) {
+        int hits = 0;
+        for (int v : s) hits += v == D.cuts[c][0] || v == D.cuts[c][1] || v == D.cuts[c][2];
+        if (hits >= 2) w -= D.sigma[c];
+    }
+    return w;
+}
+
+struct JTally {
+    long long settings = 0, dominance_settings = 0, transparent = 0, transparent_pruned = 0, join_pruned = 0;
+    long long pairs = 0, audited = 0, droppable = 0, bound_zero = 0, dropped_checked = 0, negative_checked = 0;
+    std::optional<Q> least_slack;
+    // settings with a mismatch, per check
+    long long minimum = 0, inclusion = 0, equality = 0, routes = 0, lemma = 0, reference = 0, any = 0;
+    long long bad = 0;  // mismatch lines printed
+};
+
+// A computation: route, duration, reduced cost.
+using Comp = std::tuple<std::vector<int>, Q, Q>;
+struct CompLess {
+    bool operator()(const Comp &a, const Comp &b) const {
+        if (std::get<0>(a) != std::get<0>(b)) return std::get<0>(a) < std::get<0>(b);
+        if (const int c = cmp(std::get<1>(a), std::get<1>(b))) return c < 0;
+        return cmp(std::get<2>(a), std::get<2>(b)) < 0;
+    }
+};
+using Comps = std::map<Comp, long long, CompLess>;
+
+// Bound of a pair under D.
+Q pair_bound(const ex::Instance &I, const JRef &R, const JPair &p, const ex::Duals &D) {
+    const JSide &F = R.crossing[static_cast<std::size_t>(p.c)], &B = R.backward[static_cast<std::size_t>(p.b)];
+    const int u = F.seq.empty() ? 0 : F.seq.back(), v = B.seq.front();
+    return F.dmin - prize(D, F.seq) + penalty(D, F.seq) + I.mt[static_cast<std::size_t>(u * (I.n + 1) + v)] + B.dmin - prize(D, B.seq) + penalty(D, B.seq);
+}
+
+void join_setting(const std::string &tag, const ex::Instance &I, const Brute &b, const JRef &R, const ex::Duals &D, const Q &T, bool dominance, Tally &t, JTally &jt) {
+    const Reference ref = reference(b, D);
+    ++jt.settings;
+    std::set<std::string> failed;
+    auto fail = [&](const std::string &check, const std::string &what) {
+        failed.insert(check);
+        if (++jt.bad <= 8) std::cerr << "JOIN AUDIT " << check << " " << tag << " at T=" << T.get_str() << (dominance ? "" : " without dominance") << ": " << what << '\n';
+    };
+    // Expected computations.
+    Comps expected;
+    for (const JComp &c : R.completions) ++expected[{c.route, c.dur, c.dur - prize(D, c.route) + penalty(D, c.route)}];
+    for (const JPair &p : R.pairs) {
+        const std::vector<int> route = joined(R, p);
+        const Q rc = p.dur - prize(D, route) + penalty(D, route);
+        const Q bound = pair_bound(I, R, p, D);
+        ++jt.pairs, ++jt.audited;
+        const Q slack = rc - bound;
+        if (!jt.least_slack || slack < *jt.least_slack) jt.least_slack = slack;
+        if (slack < 0) fail("lemma", "pair with reduced cost " + rc.get_str() + " below its bound " + bound.get_str());
+        if (bound >= 0) {
+            ++jt.droppable, jt.bound_zero += bound == 0;
+            if (rc < 0) fail("lemma", "pair of negative reduced cost with a bound at least 0");
+        }
+        if (!dominance || bound < 0) ++expected[{route, p.dur, rc}];
+    }
+    // The pass.
+    Comps seen;
+    std::map<std::vector<int>, Q> least;
+    ex::Options o;
+    o.dominance = dominance;
+    o.split = T;
+    o.on_route = [&](const std::vector<int> &route, const Q &dur, const Q &rc) {
+        ++seen[{route, dur, rc}];
+        auto it = least.find(route);
+        if (it == least.end() || rc < it->second) least[route] = rc;
+    };
+    ex::Result res;
+    try {
+        res = ex::price(I, D, o);
+    } catch (const std::exception &e) {
+        fail("minimum", std::string("exception: ") + e.what());
+    }
+    ++t.checks;
+    if (failed.empty()) {
+        jt.dominance_settings += dominance;
+        jt.join_pruned += res.counters.join_pruned > 0;
+        // minimum, as in S
+        const bool dropped = res.counters.pruned > 0 || res.counters.join_pruned > 0;
+        std::optional<Q> exp = ref.min;
+        if (dropped && (!exp || *exp > 0)) exp = Q(0);
+        if (res.status != ex::Status::finished || res.min_rc != exp) fail("minimum", "min " + str(res.min_rc) + " expected " + str(exp));
+        // inclusion
+        long long extra = 0;
+        for (const auto &[c, k] : seen) {
+            auto it = expected.find(c);
+            if (it == expected.end() || it->second < k) extra += k - (it == expected.end() ? 0 : it->second);
+        }
+        if (extra > 0) fail("inclusion", std::to_string(extra) + " reported computations outside the reference");
+        // routes
+        for (const auto &[route, rc] : least) {
+            auto it = ref.rc.find(route);
+            if (it == ref.rc.end() || rc < it->second) { fail("routes", "a reported computation is infeasible or below the reduced cost of its route"); break; }
+        }
+        const bool transparent = !dominance || (res.counters.dominated == 0 && res.counters.bw_dominated == 0 && res.counters.pruned == 0);
+        if (transparent) {
+            ++jt.transparent;
+            if (dominance && res.counters.join_pruned > 0) ++jt.transparent_pruned;
+            if (seen != expected) {
+                long long missing = 0;
+                for (const auto &[c, k] : expected) {
+                    auto it = seen.find(c);
+                    if (it == seen.end() || it->second < k) missing += k - (it == seen.end() ? 0 : it->second);
+                }
+                fail("equality", std::to_string(missing) + " computations of the reference not reported");
+            }
+            for (const auto &[route, rc] : ref.rc) {
+                if (!(rc < 0)) continue;
+                ++jt.negative_checked;
+                auto it = least.find(route);
+                if (it == least.end() || it->second != rc) { fail("routes", "a route of negative reduced cost is not reported at its reduced cost"); break; }
+            }
+            if (dominance)
+                for (const JPair &p : R.pairs)
+                    if (pair_bound(I, R, p, D) >= 0) ++jt.dropped_checked;
+        }
+    }
+    for (const std::string &c : failed) {
+        long long &n = c == "minimum" ? jt.minimum : c == "inclusion" ? jt.inclusion : c == "equality" ? jt.equality : c == "routes" ? jt.routes : c == "lemma" ? jt.lemma : jt.reference;
+        ++n;
+    }
+    if (!failed.empty()) ++jt.any, ++t.join_mismatches;
+}
+
+// The reference itself: the least duration of a route over its computations is that of the brute force.
+void join_reference_check(const std::string &tag, const Brute &b, const JRef &R, const Q &T, Tally &t, JTally &jt) {
+    std::map<std::vector<int>, Q> least;
+    auto add = [&](const std::vector<int> &route, const Q &dur) {
+        auto it = least.find(route);
+        if (it == least.end() || dur < it->second) least[route] = dur;
+    };
+    for (const JComp &c : R.completions) add(c.route, c.dur);
+    for (const JPair &p : R.pairs) add(joined(R, p), p.dur);
+    ++t.checks;
+    bool ok = true;
+    for (const auto &[route, dur] : least) {
+        auto it = b.feasible.find(route);
+        ok = ok && it != b.feasible.end() && it->second <= dur;
+    }
+    for (const auto &[route, dur] : b.feasible) {
+        auto it = least.find(route);
+        ok = ok && it != least.end() && it->second == dur;
+    }
+    if (!ok) {
+        ++jt.reference, ++jt.any, ++t.join_mismatches;
+        if (++jt.bad <= 8) std::cerr << "JOIN AUDIT reference " << tag << " at T=" << T.get_str() << ": the reference does not give the durations of the brute force\n";
+    }
+}
+
+// Multipliers on 1 pair of the reference moved so that its bound is exactly target, through the multiplier of the first customer of its backward side.
+void tie_pair(const ex::Instance &I, const JRef &R, ex::Duals &D, Rng &r, const Q &target) {
+    if (R.pairs.empty()) return;
+    const JPair &p = R.pairs[static_cast<std::size_t>(r.uni(0, static_cast<int>(R.pairs.size()) - 1))];
+    const Q beta = pair_bound(I, R, p, D) - target;
+    D.pi[static_cast<std::size_t>(R.backward[static_cast<std::size_t>(p.b)].seq.front())] += beta;
+}
+
+// Multipliers under which a pair whose bound equals its reduced cost gives a least route, at a reduced cost of -1/1024: no cut, a multiplier M on each customer of its route and 0 elsewhere. Without cuts the slack of a pair (reduced cost minus bound) does not depend on the multipliers. A candidate is kept when every computation of its route at its least duration is a pair of slack 0 (so that no other computation reaches the least reduced cost with a lower bound), when no route over the same customers or more is shorter, and when M = (duration + 1/1024) / size makes the route a least route. Returns false when no pair of the reference qualifies.
+bool tight_pair(const ex::Instance &I, const Brute &b, const JRef &R, ex::Duals &D, Rng &r) {
+    D.cuts.clear(), D.sigma.clear();
+    std::fill(D.pi.begin(), D.pi.end(), Q(0));
+    if (R.pairs.empty()) return false;
+    const std::size_t np = R.pairs.size(), first = static_cast<std::size_t>(r.uni(0, static_cast<int>(np) - 1));
+    for (std::size_t k = 0; k < np && k < 400; ++k) {
+        const JPair &p = R.pairs[(first + k) % np];
+        if (p.dur != pair_bound(I, R, p, D)) continue;
+        const std::vector<int> route = joined(R, p);
+        auto it = b.feasible.find(route);
+        if (it == b.feasible.end() || it->second != p.dur) continue;
+        bool alone = true;
+        for (const JComp &c : R.completions) alone = alone && !(c.route == route && c.dur == p.dur);
+        for (const JPair &o : R.pairs) alone = alone && !(o.dur == p.dur && joined(R, o) == route && pair_bound(I, R, o, D) != o.dur);
+        if (!alone) continue;
+        const std::set<int> S(route.begin(), route.end());
+        const int size = static_cast<int>(route.size());
+        const Q M = (p.dur + Q(1, 1024)) / Q(size);
+        bool least = true;
+        for (const auto &[seq, dur] : b.feasible) {
+            int in = 0;
+            for (int v : seq) in += static_cast<int>(S.count(v));
+            least = least && (in == size ? dur >= p.dur : dur - Q(in) * M >= p.dur - Q(size) * M);
+            if (!least) break;
+        }
+        if (!least) continue;
+        for (int v : route) D.pi[static_cast<std::size_t>(v)] = M;
+        return true;
+    }
+    return false;
+}
+
+void join_audit_gates(Tally &t) {
+    JTally jt;
+    long long instances = 0, refs = 0, ref_pairs = 0, ref_crossing = 0, ref_backward = 0, tight = 0;
+    for (int seed = 1; seed <= 60; ++seed) {
+        Rng r{static_cast<std::uint64_t>(seed) * 998244353ULL};
+        const int n = seed % 10 == 0 ? 9 : seed % 10 == 5 ? 8 : 5 + seed % 3;  // 5 to 9 customers
+        Data d = random_instance(r, n, seed % 3 != 0, seed % 2 == 0);
+        if (n >= 8) {  // positive demands and a small capacity keep the brute force small
+            d.cap = r.uni(4, 6);
+            for (ex::CustomerInput &c : d.cust) c.demand = r.uni(1, 3);
+        }
+        const ex::Instance I = build(d);
+        const Brute b = brute_force(d);
+        ++instances;
+        // 4 split times: a random rational, a knot of an arc, a window bound, and one of 0, -1 and the horizon end.
+        std::vector<Q> Ts{frac(r.uni(0, 128 * 11), 11)};
+        const ex::ArcInput &a = d.arcs[static_cast<std::size_t>(r.uni(0, static_cast<int>(d.arcs.size()) - 1))];
+        Ts.push_back(td::exact(a.xs[static_cast<std::size_t>(r.uni(0, static_cast<int>(a.xs.size()) - 1))]));
+        const ex::CustomerInput &c = d.cust[static_cast<std::size_t>(r.uni(0, n - 1))];
+        Ts.push_back(c.window ? td::exact(r.coin(50) ? c.window->first : c.window->second) : Q(64));
+        Ts.push_back(std::array<Q, 3>{Q(0), Q(-1), Q(128)}[static_cast<std::size_t>(seed % 3)]);
+        for (std::size_t k = 0; k < Ts.size(); ++k) {
+            const Q &T = Ts[k];
+            const JRef R = join_reference(I, T);
+            ++refs, ref_pairs += static_cast<long long>(R.pairs.size()), ref_crossing += static_cast<long long>(R.crossing.size()), ref_backward += static_cast<long long>(R.backward.size());
+            const std::string tag = "join seed " + std::to_string(seed);
+            join_reference_check(tag, b, R, T, t, jt);
+            for (int s = 0; s < 9; ++s) {
+                ex::Duals D = random_duals(r, n);
+                D.forbidden.clear();
+                switch (s) {
+                    case 1: scale_to_threshold(b, D, Q(1, 1024)); break;  // least reduced cost just below 0
+                    case 2: scale_to_threshold(b, D, Q(0)); break;        // least reduced cost exactly 0
+                    case 3:                                                 // strongly negative multipliers on some customers
+                        for (int v = 1; v <= n; ++v)
+                            if (r.coin(40)) D.pi[static_cast<std::size_t>(v)] = -Q(r.uni(20, 200));
+                        break;
+                    case 4: tie_pair(I, R, D, r, Q(0)); break;            // 1 pair with a bound of exactly 0
+                    case 5: tie_pair(I, R, D, r, Q(-1, 1024)); break;     // 1 pair with a bound just below 0
+                    case 6:                                                 // only some customers carry multipliers
+                        for (int v = 1; v <= n; ++v)
+                            if (r.coin(60)) D.pi[static_cast<std::size_t>(v)] = 0;
+                        tie_pair(I, R, D, r, Q(0));
+                        break;
+                    case 8:                                                 // a pair of slack 0 gives the least route, at -1/1024
+                        if (!tight_pair(I, b, R, D, r)) continue;
+                        ++tight;
+                        break;
+                    default: break;
+                }
+                join_setting(tag + " setting " + std::to_string(s), I, b, R, D, T, s != 7, t, jt);
+            }
+        }
+    }
+    std::cout << "join audit: " << instances << " instances, " << refs << " references (" << ref_crossing << " crossing labels, " << ref_backward << " backward labels, "
+              << ref_pairs << " pairs), " << jt.settings << " settings (" << jt.dominance_settings << " finished with dominance, " << jt.join_pruned
+              << " with a scan stopped by the join bound), " << jt.transparent << " without any label removed (" << jt.transparent_pruned
+              << " of them with dominance and a scan stopped by the join bound), " << tight << " settings with a pair of slack 0 as the least route\n";
+    std::cout << "join audit: " << jt.audited << " pairs audited against their bound, " << jt.droppable << " with a bound at least 0 (" << jt.bound_zero
+              << " exactly 0), least slack " << str(jt.least_slack) << ", " << jt.dropped_checked << " pairs dropped by the join with every label alive, "
+              << jt.negative_checked << " negative routes checked at their reduced cost\n";
+    std::cout << "join audit mismatches (settings): minimum " << jt.minimum << ", inclusion " << jt.inclusion << ", equality " << jt.equality << ", routes " << jt.routes
+              << ", lemma " << jt.lemma << ", reference " << jt.reference << ", any " << jt.any << '\n';
+}
+
 }  // namespace
 
 int main() {
@@ -1151,6 +1570,7 @@ int main() {
         before = t.min_mismatches;
         split_gates(t);
         std::cout << "split minimum mismatches: " << t.min_mismatches - before << '\n';
+        join_audit_gates(t);
 #ifndef KAYROS_EXACT_MUTANT_TEST
         split_limit_gates(t);
 #endif
@@ -1160,13 +1580,14 @@ int main() {
     }
     std::cout << "pruning: labels dropped on " << t.pruning_settings << " G3 settings (" << t.pruned_labels << " labels), "
               << t.pruning_negative << " of them with a negative minimum\n";
-    std::cout << t.checks << " checks, " << t.other_failures << " other failures, " << t.min_mismatches << " minimum mismatches, " << t.curve_mismatches << " curve mismatches\n";
+    std::cout << t.checks << " checks, " << t.other_failures << " other failures, " << t.min_mismatches << " minimum mismatches, " << t.curve_mismatches << " curve mismatches, "
+              << t.join_mismatches << " join audit mismatches\n";
 #ifdef KAYROS_EXACT_MUTANT_TEST
-    const long long caught = t.min_mismatches + t.curve_mismatches;
+    const long long caught = t.min_mismatches + t.curve_mismatches + t.join_mismatches;
     if (t.other_failures == 0 && caught > 0) { std::cout << "mutant caught\n"; return 0; }
     std::cout << (caught == 0 ? "MUTANT SURVIVED\n" : "unexpected failures besides the minimum\n");
     return caught == 0 ? 1 : 2;
 #else
-    return t.other_failures == 0 && t.min_mismatches == 0 && t.curve_mismatches == 0 ? 0 : 1;
+    return t.other_failures == 0 && t.min_mismatches == 0 && t.curve_mismatches == 0 && t.join_mismatches == 0 ? 0 : 1;
 #endif
 }
