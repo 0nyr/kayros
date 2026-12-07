@@ -4,7 +4,9 @@
 //
 // Usage: kayros_exact_price INSTANCE.txt DUALS.txt [--no-dom] [--node-limit N] [--time-limit S]
 //                           [--dump-routes FILE] [--eval-paths FILE] [--neg-cap K] [--memory-limit BYTES] [--split T]
+//                           [--backward-bound K]
 // --split T runs the split pass at the rational T (for example 6180 or 12361/2).
+// --backward-bound K sets the backward bound of the split pass (0 none, 1 from the start depot, 2 from the crossing labels).
 // With --eval-paths, each line of FILE is a customer sequence, and the program
 // prints its exact duration computed with the leg code of the pass, or INFEASIBLE.
 #include "exact/exact_pricing.h"
@@ -108,6 +110,7 @@ int main(int argc, char **argv) {
         else if (o == "--memory-limit") opt.memory_limit = std::atoll(argv[++i]);
         else if (o == "--neg-cap") opt.negative_cap = std::atoi(argv[++i]);
         else if (o == "--split") opt.split = rat(argv[++i]);
+        else if (o == "--backward-bound") opt.backward_bound = std::atoi(argv[++i]);
         else if (o == "--dump-routes") dump_path = argv[++i];
         else if (o == "--eval-paths") eval_path = argv[++i];
         else { std::cerr << "unknown option " << o << "\n"; return 2; }
@@ -155,6 +158,7 @@ int main(int argc, char **argv) {
           << ",\"split\":" << (opt.split ? "\"" + opt.split->get_str() + "\"" : std::string("null"))
           << ",\"crossing\":" << s.crossing << ",\"bw_created\":" << s.bw_created << ",\"bw_dominated\":" << s.bw_dominated
           << ",\"join_pairs\":" << s.join_pairs << ",\"join_pruned\":" << s.join_pruned
+          << ",\"backward_bound\":" << opt.backward_bound << ",\"bw_pruned\":" << s.bw_pruned
           << ",\"phase\":" << static_cast<int>(r.phase) << ",\"level\":" << r.level
           << ",\"wall_s\":" << r.seconds << ",\"read_s\":" << read_s << ",\"peak_rss_kb\":" << peak_rss_kb() << ",\"negatives\":[";
         for (std::size_t k = 0; k < r.negatives.size(); ++k)
