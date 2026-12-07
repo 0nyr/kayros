@@ -282,13 +282,18 @@ def test_split_pass_closes_with_the_cost_of_the_forward_pass(instance_path):
     assert middle.raw["effective_algorithm_settings"]["exact_short_cap_ratio"] == 0.5
 
 
-@pytest.mark.parametrize("instance_path", RIFKI, ids=["Rifki-1"])
+@pytest.mark.parametrize("instance_path", C101, ids=["C101"])
 def test_a_close_that_throws_ends_the_run_without_claim(instance_path, monkeypatch):
-    """The test hook KAYROS_TEST_THROW_IN_CLOSE of the search makes every close throw. The run must end without claim, with the reason close_exception and the message in exact_layer.close_exception."""
-    monkeypatch.setenv("KAYROS_TEST_THROW_IN_CLOSE", "1")
-    result = solve_exact(load_td_instance(instance_path), time_limit=120)
-    layer = result.raw["exact_layer"]
+    """The search ends a run whose close threw with the status Unresolved and the reason close_exception (tests/cpp/test_node_loop.cpp checks this on a copy of the search whose closes throw, built for the C++ tests only). Here the raw result of such a run is given to solve_exact, which must make no claim and report close_exception with its message."""
+    from kayros import _bpc
+    monkeypatch.setattr(_bpc, "solve_duration", lambda *args, **kwargs: {
+        "routes": [], "incumbents": [], "value": 0.0,
+        "exact_log": {"status": "Unresolved", "time": 0.1},
+        "closure_conditions": {"all_hold": False}, "pricing_integrity": {},
+        "ledger": {"available": True, "certified": False},
+        "exact_layer": {"unresolved_reason": "close_exception", "close_exception": "forward pass: injected close exception"},
+    })
+    result = solve_exact(instance_path)
     assert result.status != "optimal" and result.certified_dual_bound is None
-    assert not result.raw["ledger"]["certified"]
-    assert layer["unresolved_reason"] == "close_exception"
-    assert layer["close_exception"] == "forward pass: injected by KAYROS_TEST_THROW_IN_CLOSE"
+    assert result.termination_reason == "close_exception"
+    assert result.raw["exact_layer"]["close_exception"] == "forward pass: injected close exception"

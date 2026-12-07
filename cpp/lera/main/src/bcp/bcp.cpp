@@ -14,7 +14,6 @@
 #include "bcp/exact_wiring.h"
 
 #include <chrono>
-#include <cstdlib>
 #include <exception>
 #include <stdexcept>
 #include <cmath>
@@ -538,8 +537,7 @@ BCP::Exit BCP::ExactLoop(Node* node, CGExecutionLog& cg_log, bool at_pop)
 			const auto t1 = clock::now();
 			kayros::exact::CloseOutcome c;
 			try {
-				// Test hook: KAYROS_TEST_THROW_IN_CLOSE makes every close throw here, to exercise the catch below.
-				if (std::getenv("KAYROS_TEST_THROW_IN_CLOSE")) throw std::runtime_error("injected by KAYROS_TEST_THROW_IN_CLOSE");
+				// The C++ tests build a copy of this file in which the next statement throws (close_throws in cpp/lera/CMakeLists.txt). This file has no such switch.
 				c = ledger->close(node->ledger_id, mult.cuts, mult.pi, mult.sigma, {0, seconds, memory},
 					split ? std::optional<kayros::exact::Q>(kayros::exact::Q(node->split_time)) : std::nullopt);
 			} catch (const std::exception& e) {

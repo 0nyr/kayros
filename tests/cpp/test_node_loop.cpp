@@ -6,7 +6,10 @@
 // certify the known optimum and that the ledger record replays. With it, the
 // file is compiled together with a copy of bcp.cpp in which 1 exit of the wiring
 // was broken (see cpp/lera/CMakeLists.txt), and it exits 0 only when the broken
-// exit was reached and the run ends without claim.
+// exit was reached and the run ends without claim. The copy close_throws makes
+// every close throw, and the test checks the state the search ends in: no
+// claim, the reason close_exception and the message of the exception, for a
+// forward close and for a split close.
 #include <goc/goc.h>
 
 #include <cmath>
@@ -226,6 +229,11 @@ static void triangle()
 	bool open_seen = false;
 	for (const auto& v: bcp.exact_visits) open_seen |= v.outcome == "deferred";
 	require(open_seen, "a node was deferred without a pass");
+#elif defined(KAYROS_WIRING_MUTANT_close_throws)
+	require(name(log.status) == "Unresolved" && bcp.unresolved_reason == "close_exception",
+	        "a close that throws ends the run Unresolved with close_exception, got " + name(log.status) + " '" + bcp.unresolved_reason + "'");
+	require(bcp.close_exception == "forward pass: injected close exception" && bcp.forward_closes == 1 && bcp.split_closes == 0,
+	        "the first close, a forward pass, threw and its message is kept, got '" + bcp.close_exception + "'");
 #endif
 	require(name(log.status) != "Optimum", "no claim from the broken wiring, status " + name(log.status));
 	require(!s.ledger.certified() && s.ledger.open_count() > 0, "the ledger keeps the dropped node open");
@@ -233,6 +241,24 @@ static void triangle()
 	(void)log;
 #endif
 }
+
+#ifdef KAYROS_WIRING_MUTANT_close_throws
+// The triangle with the split pass from the start (exact_forward_cap 0), in the copy of the search whose closes throw. The first close, a split pass, throws, and the run ends without claim with its message.
+static void throwing_split_close()
+{
+	Search s(3, 2, 0.5, 0.0, {{0, 1, 4}, {0, 2, 4}, {0, 3, 4}, {0, 1, 2, 4}, {0, 2, 3, 4}, {0, 1, 3, 4}});
+	solver::BCP bcp(s.D, &s.spf);
+	bcp.exact_forward_cap = 0;
+	VRPSolution solution(INFTY, {});
+	auto log = s.Run(bcp, &solution);
+	std::clog << "throwing split close: status " << name(log.status) << ", reason '" << bcp.unresolved_reason << "', message '" << bcp.close_exception << "'\n";
+	require(name(log.status) == "Unresolved" && bcp.unresolved_reason == "close_exception",
+	        "a split close that throws ends the run Unresolved with close_exception, got " + name(log.status) + " '" + bcp.unresolved_reason + "'");
+	require(bcp.close_exception == "split pass: injected close exception" && bcp.split_closes == 1 && bcp.forward_closes == 0,
+	        "the first close, a split pass, threw and its message is kept, got '" + bcp.close_exception + "'");
+	require(!s.ledger.certified() && s.ledger.open_count() > 0, "a split close that throws leaves the node open");
+}
+#endif
 
 // A close at a pop. 3 customers, capacity 2. Every leg from or to the depot
 // takes 1/2, the leg from i to j takes 4/5 when i < j and 0 when i > j. A
@@ -397,6 +423,9 @@ int main()
 #endif
 	triangle();
 	pop_close();
+#ifdef KAYROS_WIRING_MUTANT_close_throws
+	throwing_split_close();
+#endif
 #ifdef KAYROS_WIRING_MUTANT_TEST
 	if (failures == 0) { std::cout << "node loop mutant: caught (no claim)\n"; return 0; }
 	std::cerr << "node loop mutant: NOT caught\n";

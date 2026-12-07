@@ -267,6 +267,10 @@ kayros_wiring_mutant(open_as_removed
 kayros_wiring_mutant(pop_close_skipped
     "const Exit e = ExactLoop(bbnode, cg_log, true);"
     "const Exit e = Exit::Removed;")
+# Every close of the ledger throws, the test of the path that catches an exception of a close. The search shipped in _lera has no way to make a close throw: this copy exists in the test build only.
+kayros_wiring_mutant(close_throws
+    "c = ledger->close(node->ledger_id, mult.cuts, mult.pi, mult.sigma,"
+    "throw std::runtime_error(\"injected close exception\");\n\t\t\t\tc = ledger->close(node->ledger_id, mult.cuts, mult.pi, mult.sigma,")
 
 add_custom_target(kayros_cpp_tests ${KAYROS_CPP_TEST_RUNS}
     COMMENT "Running the C++ unit tests of the exact component"
