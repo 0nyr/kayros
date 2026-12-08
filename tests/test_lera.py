@@ -1,6 +1,9 @@
 """Public branch-price-and-cut result and exact-family incumbent checks."""
 
 import copy
+import os
+import subprocess
+import sys
 from fractions import Fraction
 
 import pytest
@@ -18,6 +21,7 @@ def named(family, size, name):
 
 C101 = named("Dabia2013", "n=25", "C101.vrp.json")
 RIFKI = named("Rifki2020", "n=10", "Rifki-1.vrp.json")
+RIFKI_BRANCHING = named("Rifki2020", "n=10", "Rifki-17.vrp.json")
 
 
 def test_exact_backend_is_available():
@@ -297,3 +301,30 @@ def test_a_close_that_throws_ends_the_run_without_claim(instance_path, monkeypat
     assert result.status != "optimal" and result.certified_dual_bound is None
     assert result.termination_reason == "close_exception"
     assert result.raw["exact_layer"]["close_exception"] == "forward pass: injected close exception"
+
+
+@pytest.mark.parametrize("instance_path", RIFKI_BRANCHING, ids=["Rifki-17"])
+def test_first_branch_trace_cannot_stop_a_solve(instance_path, tmp_path):
+    """KAYROS_FIRST_BRANCH_TRACE is a diagnostic. When its file cannot be created the solve goes on without a trace, says so in 1 line on the standard error, and returns what it returns without the variable. Each solve runs in its own process, since the trace is claimed once per process."""
+    script = "import sys\nfrom kayros.exact import solve_exact\nresult = solve_exact(sys.argv[1], time_limit=300)\nprint(result.status, result.exact_cost, result.routes)"
+
+    def solve(trace):
+        environment = {key: value for key, value in os.environ.items() if key != "KAYROS_FIRST_BRANCH_TRACE"}
+        if trace is not None:
+            environment["KAYROS_FIRST_BRANCH_TRACE"] = str(trace)
+        return subprocess.run([sys.executable, "-c", script, str(instance_path)], env=environment, capture_output=True, text=True, timeout=900)
+
+    trace = tmp_path / "trace.jsonl"
+    plain, traced = solve(None), solve(trace)
+    assert traced.returncode == 0, traced.stderr
+    written = trace.read_bytes()
+    assert len(written.splitlines()) == 2  # the search branches on this instance
+    blocked, missing = solve(trace), solve(tmp_path / "absent" / "trace.jsonl")
+    for run in (plain, blocked, missing):
+        assert run.returncode == 0, run.stderr
+    assert plain.stdout.startswith("optimal ")
+    assert traced.stdout == blocked.stdout == missing.stdout == plain.stdout
+    assert trace.read_bytes() == written and not (tmp_path / "absent").exists()
+    message = "first-branch trace not written"
+    assert message in blocked.stderr and message in missing.stderr
+    assert message not in plain.stderr and message not in traced.stderr

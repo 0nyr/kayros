@@ -4,7 +4,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <stdexcept>
 
 namespace solver
 {
@@ -16,7 +15,9 @@ namespace solver
 // candidates computed from arc flows summed in variable order (the 1.7.0
 // rule, NOTICE.md item 12) and in valuation order (the earlier rule). The
 // second holds the selected arc and its estimate. The file must not exist (it is created
-// exclusively) and is flushed before any strong-branching probe. Without the
+// exclusively) and is flushed before any strong-branching probe. When the file
+// cannot be created, 1 line on the standard error says so and the solve goes
+// on without a trace, so the diagnostic cannot stop a solve. Without the
 // variable this does no IO.
 class FirstBranchTrace
 {
@@ -27,7 +28,7 @@ public:
         const char* path = std::getenv("KAYROS_FIRST_BRANCH_TRACE");
         if (path == nullptr || *path == '\0' || claimed.test_and_set()) return;
         stream_ = std::fopen(path, "wx");
-        if (stream_ == nullptr) throw std::runtime_error("Cannot exclusively create first-branch trace");
+        if (stream_ == nullptr) std::fprintf(stderr, "kayros: first-branch trace not written, cannot exclusively create %s\n", path);
     }
 
     ~FirstBranchTrace() { if (stream_) std::fclose(stream_); }
