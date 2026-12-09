@@ -57,6 +57,8 @@ def test_cold_result_and_callbacks(instance_path):
     assert result.routes == events[-1][1]
     assert result.cost == float(result.exact_cost) and result.exact_cost == costs[-1]
     assert (result.exact_evaluation["objective"], result.exact_evaluation["profile"]) == ("Duration", "td-binary64-exact-v1")
+    # The ledger names the same profile as the library record of the incumbent.
+    assert result.raw["ledger"]["profile"] == result.exact_evaluation["profile"]
 
 
 @pytest.mark.parametrize("instance_path", C101, ids=["C101"])

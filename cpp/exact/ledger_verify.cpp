@@ -7,8 +7,10 @@
 // Usage is kayros_ledger_verify RECORD. The program prints "certified U=<exact
 // fraction>" and exits 0 iff the replay certifies, else it prints "not certified"
 // with the reason and exits 1 (2 on a usage error). Once the header is read, the
-// last line is "backward_bound=<0 or 2>", the value of Options.backward_bound
-// that every split pass of the replay used (Ledger::backward_bound, ledger.h).
+// last 2 lines are "backward_bound=<0 or 2>", the value of Options.backward_bound
+// that every split pass of the replay used (Ledger::backward_bound, ledger.h),
+// and "profile=td-binary64-exact-v1", the profile under which the ledger reads
+// the instance (kayros::exact::profile, ledger.h).
 #include "exact/ledger.h"
 
 #include <fstream>
@@ -27,7 +29,7 @@ int main(int argc, char **argv) {
     const kayros::exact::Replay r = kayros::exact::replay(in);
     if (!r.certified) {
         std::cout << "not certified: " << r.message << " (" << r.operations << " operations read)\n";
-        if (r.backward_bound) std::cout << "backward_bound=" << *r.backward_bound << '\n';
+        if (r.backward_bound) std::cout << "backward_bound=" << *r.backward_bound << '\n' << "profile=" << kayros::exact::profile << '\n';
         return 1;
     }
     std::cout << "certified U=" << r.U->get_str() << " operations=" << r.operations << " routes=" << r.incumbent.size() << '\n';
@@ -36,6 +38,6 @@ int main(int argc, char **argv) {
         for (int v : route) std::cout << ' ' << v;
         std::cout << '\n';
     }
-    if (r.backward_bound) std::cout << "backward_bound=" << *r.backward_bound << '\n';
+    if (r.backward_bound) std::cout << "backward_bound=" << *r.backward_bound << '\n' << "profile=" << kayros::exact::profile << '\n';
     return 0;
 }

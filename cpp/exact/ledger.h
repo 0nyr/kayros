@@ -49,6 +49,9 @@
 
 namespace kayros::exact {
 
+// The MAMUT profile that defines how the ledger reads its instance: binary64 inputs taken as exact rationals, routes timed by the exact header of MAMUT-routing-lib. kayros_ledger_verify prints it, and the search reports it next to Ledger::backward_bound (cpp/lera/bridge/lera_bridge.cpp). The only copy of the name in the C++ code.
+inline constexpr const char *profile = "td-binary64-exact-v1";
+
 // The constructor inputs of Instance, kept to write the header of the record.
 struct InstanceData {
     long long capacity = 0;

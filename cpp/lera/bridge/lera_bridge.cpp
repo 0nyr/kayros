@@ -593,6 +593,8 @@ std::string solve_exact_json(const std::string& payload, const SolveParams& para
             L["incumbent"] = ledger->incumbent();
             // Options.backward_bound of every split pass of the ledger, a function of the instance (ledger.h).
             L["backward_bound"] = ledger->backward_bound();
+            // The profile under which the ledger reads the instance (ledger.h), as kayros_ledger_verify prints it.
+            L["profile"] = kayros::exact::profile;
             std::ostringstream rec;
             ledger->write(rec);
             L["record"] = rec.str();

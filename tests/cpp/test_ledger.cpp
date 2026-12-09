@@ -1058,7 +1058,7 @@ void rule_gates() {
                 if (e.certified) {
                     std::string out;
                     expect(run_verifier(e.record, "rule", &out) == 0 && out.rfind("certified U=" + e.U.get_str() + " ", 0) == 0, tag + " verifier refused the record: " + out);
-                    expect(out.find("\nbackward_bound=2\n") != std::string::npos, tag + " verifier did not state backward_bound=2: " + out);
+                    expect(out.find("\nbackward_bound=2\nprofile=td-binary64-exact-v1\n") != std::string::npos, tag + " verifier did not end with backward_bound=2 and the profile: " + out);
                     ++e2e_records;
                 }
             }
