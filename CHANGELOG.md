@@ -19,7 +19,7 @@ The default heuristic checks each candidate new best for feasibility and compare
 
 The opt-in heuristic reference mode (`Params(search_mode="exact")`) uses the shared rational evaluator for construction, feasible moves and incumbent comparisons. Its checked warm starts, fleet cap and callbacks use the same objective as the final library evaluation.
 
-With `kayros.exact.solve_exact`, a returned incumbent has status `"feasible"` and an objective checked under `td-binary64-exact-v1`. When the native search closes, `termination_reason` is `"search_closed"`. The numerical bound is available as `reported_best_bound` when the root relaxation finishes. The 2.0 development API leaves `certified_dual_bound` and `certified_gap` at `None`.
+With `kayros.exact.solve_exact`, a returned incumbent has an objective checked under `td-binary64-exact-v1`. The status is `"optimal"` only when the ledger of the exact layer certified the run and the final gate passed (see the exact layer under Changed). Then `termination_reason` is `"search_closed"`, `certified_dual_bound` is the exact cost of the incumbent and `certified_gap` is 0. Otherwise the status is `"feasible"` or `"no_incumbent"`, and `certified_dual_bound` and `certified_gap` are `None`. The numerical bound of the search is available as `reported_best_bound` when the root relaxation finishes, as a diagnostic.
 
 The following stepwise repair was developed for 1.8.0 and first enters the 2.0 development line. The historical comparisons use the arithmetic and dataset revisions of those experiments.
 
