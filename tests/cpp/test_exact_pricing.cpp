@@ -16,6 +16,7 @@
 // Exit code: 0 when every gate passes. Built against a mutated copy of the pass
 // (KAYROS_EXACT_MUTANT_TEST), it exits 0 only when a G3 or S result differs from the
 // brute force, a C check fails or a J check fails, i.e. when the gates catch the mutant, and 1 when the mutant survives.
+// A mutant build runs only the blocks that its mutant declares in cpp/exact/CMakeLists.txt (KAYROS_EXACT_MUTANT_BLOCKS, a comma-separated list of hand, random, bound_gate, curves, split, join and backward_bound), and with KAYROS_EXACT_MUTANT_FAIL_FAST it stops at its first failed check, since 1 is enough for the verdict.
 #include "exact/exact_pricing.h"
 
 #ifndef KAYROS_EXACT_TEST_HOOKS
@@ -225,13 +226,50 @@ struct Tally {
     long long join_mismatches = 0;   // J settings with a failed check
     long long audit_violations = 0;  // B: negative values of the join found behind a backward label dropped by the bound
     long long pruning_settings = 0, pruning_negative = 0, pruned_labels = 0;  // power of G3 on the completion bound
-    void fail(const std::string &what) {
-        ++other_failures;
-        if (other_failures <= 20) std::cerr << "FAIL " << what << '\n';
-    }
+    void fail(const std::string &what);
 };
 
 std::string str(const std::optional<Q> &q) { return q ? q->get_str() : "none"; }
+
+// Thrown at the first failed check of a mutant build with KAYROS_EXACT_MUTANT_FAIL_FAST.
+struct FirstFailure {};
+void stop_at_first_failure(const Tally &t) {
+#ifdef KAYROS_EXACT_MUTANT_FAIL_FAST
+    if (t.other_failures + t.min_mismatches + t.curve_mismatches + t.join_mismatches + t.audit_violations > 0) throw FirstFailure{};
+#else
+    (void)t;
+#endif
+}
+void Tally::fail(const std::string &what) {
+    ++other_failures;
+    if (other_failures <= 20) std::cerr << "FAIL " << what << '\n';
+    stop_at_first_failure(*this);
+}
+
+// The blocks that a mutant build runs (KAYROS_EXACT_MUTANT_BLOCKS), all of them otherwise.
+const std::vector<std::string> test_blocks{"hand", "random", "bound_gate", "curves", "split", "join", "backward_bound"};
+std::vector<std::string> selected_blocks() {
+#ifdef KAYROS_EXACT_MUTANT_BLOCKS
+    std::vector<std::string> out;
+    std::string list = KAYROS_EXACT_MUTANT_BLOCKS;
+    for (std::size_t a = 0; a <= list.size();) {
+        std::size_t b = list.find(',', a);
+        if (b == std::string::npos) b = list.size();
+        out.push_back(list.substr(a, b - a));
+        a = b + 1;
+    }
+    return out;
+#else
+    return test_blocks;
+#endif
+}
+// The block that runs, named in the message of a stop at the first failed check.
+std::string current_block;
+bool selected(const std::string &block) {
+    static const std::vector<std::string> sel = selected_blocks();
+    current_block = block;
+    return std::find(sel.begin(), sel.end(), block) != sel.end();
+}
 
 // G3 on one setting: dominance minimum against the reference, plus checks of the oracle itself.
 void g3(const std::string &tag, const ex::Instance &I, const Brute &b, const ex::Duals &D, Tally &t) {
@@ -257,6 +295,7 @@ void g3(const std::string &tag, const ex::Instance &I, const Brute &b, const ex:
     if (rd.min_rc != expected) {
         ++t.min_mismatches;
         if (t.min_mismatches <= 5) std::cerr << "MIN MISMATCH " << tag << ": " << str(rd.min_rc) << " expected " << str(expected) << '\n';
+        stop_at_first_failure(t);
     }
     for (const auto &[route, rc] : rd.negatives) {
         auto it = ref.rc.find(route);
@@ -676,6 +715,7 @@ ex::Map random_map(Rng &r, Q x, Q y, int max_knots) {
 void curve_fail(Tally &t, const std::string &what) {
     ++t.curve_mismatches;
     if (t.curve_mismatches <= 10) std::cerr << "CURVE MISMATCH " << what << '\n';
+    stop_at_first_failure(t);
 }
 
 // eval against bval and the extrapolated right limit.
@@ -862,6 +902,7 @@ void split_check(const std::string &tag, const ex::Instance &I, const Brute &b, 
     auto mismatch = [&](const std::string &what) {
         ++t.min_mismatches, ++st.bad, setting_bad = true;
         if (st.bad <= 5) std::cerr << "SPLIT MISMATCH " << tag << ": " << what << '\n';
+        stop_at_first_failure(t);
     };
     for (std::size_t k = 0; k < Ts.size(); ++k) {
         const std::string at = " at T=" + Ts[k].get_str();
@@ -922,11 +963,13 @@ void split_enumeration(const std::string &tag, const ex::Instance &I, const Brut
         ex::price(I, zero, o);
     } catch (const std::exception &e) {
         ++t.min_mismatches, ++st.bad;
+        stop_at_first_failure(t);
         return;
     }
     if (seen != b.feasible) {
         ++t.min_mismatches, ++st.bad;
         if (st.bad <= 5) std::cerr << "SPLIT MISMATCH " << tag << " enumeration at T=" << T.get_str() << ": " << seen.size() << " routes, brute force " << b.feasible.size() << '\n';
+        stop_at_first_failure(t);
     }
 }
 
@@ -1248,6 +1291,7 @@ void bound_setting(Tally &t, BoundTally &bt, const ex::Instance &I, const ex::Du
     auto mismatch = [&](const std::string &what) {
         ++t.min_mismatches, ++bt.bad, setting_bad = true;
         if (bt.bad <= 5) std::cerr << "BOUND MISMATCH " << tag << ": " << what << '\n';
+        stop_at_first_failure(t);
     };
     for (std::size_t k = 0; k < Ts.size(); ++k) {
         const std::string at = " at T=" + Ts[k].get_str();
@@ -1305,6 +1349,7 @@ void bound_setting(Tally &t, BoundTally &bt, const ex::Instance &I, const ex::Du
                     setting_violates = true;
                     t.audit_violations += a.violations;
                     if (bt.violating_settings < 5) std::cerr << "BOUND AUDIT " << tag << in << ": " << a.violations << " negative values behind dropped labels\n";
+                    stop_at_first_failure(t);
                 }
             }
         }
@@ -1819,6 +1864,7 @@ void join_setting(const std::string &tag, const ex::Instance &I, const Brute &b,
         ++n;
     }
     if (!failed.empty()) ++jt.any, ++t.join_mismatches;
+    stop_at_first_failure(t);
 }
 
 // The reference itself: the least duration of a route over its computations is that of the brute force.
@@ -1843,6 +1889,7 @@ void join_reference_check(const std::string &tag, const Brute &b, const JRef &R,
     if (!ok) {
         ++jt.reference, ++jt.any, ++t.join_mismatches;
         if (++jt.bad <= 8) std::cerr << "JOIN AUDIT reference " << tag << " at T=" << T.get_str() << ": the reference does not give the durations of the brute force\n";
+        stop_at_first_failure(t);
     }
 }
 
@@ -1960,6 +2007,8 @@ int main() {
     if (std::getenv("KAYROS_EXACT_ONLY_BOUND_GATE")) {
         try {
             backward_bound_gates(t);
+        } catch (const FirstFailure &) {
+            std::cout << "stopped at the first failed check\n";
         } catch (const std::exception &e) {
             std::cerr << "exception: " << e.what() << '\n';
             return 3;
@@ -1973,6 +2022,11 @@ int main() {
         return t.other_failures == 0 && t.min_mismatches == 0 && t.audit_violations == 0 ? 0 : 1;
 #endif
     }
+    for (const std::string &b : selected_blocks())
+        if (std::find(test_blocks.begin(), test_blocks.end(), b) == test_blocks.end()) {
+            std::cerr << "unknown block " << b << " in KAYROS_EXACT_MUTANT_BLOCKS\n";
+            return 2;
+        }
     try {
 #ifndef KAYROS_EXACT_MUTANT_TEST  // the mutation check counts minima only
         curve_gates(t);
@@ -1981,24 +2035,34 @@ int main() {
         input_gates(t);
 #endif
         long long before = t.min_mismatches;
-        hand_gates(t);
-        std::cout << "hand-made minimum mismatches: " << t.min_mismatches - before << '\n';
+        if (selected("hand")) {
+            hand_gates(t);
+            std::cout << "hand-made minimum mismatches: " << t.min_mismatches - before << '\n';
+        }
         before = t.min_mismatches;
-        random_gates(t);
-        std::cout << "random minimum mismatches: " << t.min_mismatches - before << '\n';
-        bound_gates(t);
+        if (selected("random")) {
+            random_gates(t);
+            std::cout << "random minimum mismatches: " << t.min_mismatches - before << '\n';
+        }
+        if (selected("bound_gate")) bound_gates(t);
         std::cout << "forward-pass gates: " << t.checks << " checks, " << t.other_failures << " other failures, " << t.min_mismatches << " minimum mismatches\n";
-        curve_operation_gates(t);
+        if (selected("curves")) curve_operation_gates(t);
         before = t.min_mismatches;
-        split_gates(t);
-        std::cout << "split minimum mismatches: " << t.min_mismatches - before << '\n';
-        join_audit_gates(t);
+        if (selected("split")) {
+            split_gates(t);
+            std::cout << "split minimum mismatches: " << t.min_mismatches - before << '\n';
+        }
+        if (selected("join")) join_audit_gates(t);
         before = t.min_mismatches;
-        backward_bound_gates(t);
-        std::cout << "backward bound minimum mismatches: " << t.min_mismatches - before << ", audit violations: " << t.audit_violations << '\n';
+        if (selected("backward_bound")) {
+            backward_bound_gates(t);
+            std::cout << "backward bound minimum mismatches: " << t.min_mismatches - before << ", audit violations: " << t.audit_violations << '\n';
+        }
 #ifndef KAYROS_EXACT_MUTANT_TEST
         split_limit_gates(t);
 #endif
+    } catch (const FirstFailure &) {
+        std::cout << "stopped at the first failed check, in block " << current_block << '\n';
     } catch (const std::exception &e) {
         std::cerr << "exception: " << e.what() << '\n';
         return 3;

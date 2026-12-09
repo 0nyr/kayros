@@ -21,7 +21,7 @@
 //
 // The exit code is 0 when every check passes. Built against a mutated copy of the ledger
 // (KAYROS_LEDGER_MUTANT_TEST) it exits 0 only when some check fails, i.e. when
-// the tests catch the mutant.
+// the tests catch the mutant. A mutant build runs only the groups that its mutant declares in cpp/exact/CMakeLists.txt (KAYROS_LEDGER_MUTANT_GROUPS, a comma-separated list of hand, record, bound, e2e, split and rule, where record also runs hand, which writes the records it reads), and with KAYROS_LEDGER_MUTANT_FAIL_FAST it stops at its first failed check, since 1 is enough for the verdict.
 #include "exact/ledger.h"
 
 #include <sys/wait.h>
@@ -58,11 +58,16 @@ using Routes = std::vector<std::vector<int>>;
 namespace {
 
 long long checks = 0, failures = 0;
+// Thrown at the first failed check of a mutant build with KAYROS_LEDGER_MUTANT_FAIL_FAST.
+struct FirstFailure {};
 void expect(bool ok, const std::string &what) {
     ++checks;
     if (ok) return;
     ++failures;
     if (failures <= 40) std::cerr << "FAIL " << what << '\n';
+#ifdef KAYROS_LEDGER_MUTANT_FAIL_FAST
+    throw FirstFailure{};
+#endif
 }
 
 Q canon(Q q) {
@@ -1083,12 +1088,40 @@ int main() {
         {"e2e", e2e_gates},
         {"split", split_record_gates},
         {"rule", rule_gates}};
-    for (const auto &[name, f] : groups) {
-        try {
-            f();
-        } catch (const std::exception &e) {
-            expect(false, name + " threw: " + e.what());
+#ifdef KAYROS_LEDGER_MUTANT_GROUPS
+    std::vector<std::string> selected;
+    const std::string list = KAYROS_LEDGER_MUTANT_GROUPS;
+    for (std::size_t a = 0; a <= list.size();) {
+        std::size_t b = list.find(',', a);
+        if (b == std::string::npos) b = list.size();
+        selected.push_back(list.substr(a, b - a));
+        a = b + 1;
+    }
+    for (const std::string &g : selected)
+        if (std::none_of(groups.begin(), groups.end(), [&](const auto &x) { return x.first == g; })) {
+            std::cerr << "unknown group " << g << " in KAYROS_LEDGER_MUTANT_GROUPS\n";
+            return 2;
         }
+    if (std::find(selected.begin(), selected.end(), "record") != selected.end()) selected.push_back("hand");
+    auto run = [&](const std::string &name) { return std::find(selected.begin(), selected.end(), name) != selected.end(); };
+#else
+    auto run = [](const std::string &) { return true; };
+#endif
+    std::string current;
+    try {
+        for (const auto &[name, f] : groups) {
+            if (!run(name)) continue;
+            current = name;
+            const long long c0 = checks, f0 = failures;
+            try {
+                f();
+            } catch (const std::exception &e) {
+                expect(false, name + " threw: " + e.what());
+            }
+            std::cout << "group " << name << ": " << checks - c0 << " checks, " << failures - f0 << " failures\n";
+        }
+    } catch (const FirstFailure &) {
+        std::cout << "stopped at the first failed check, in group " << current << '\n';
     }
     std::cout << checks << " checks, " << failures << " failures\n";
 #ifdef KAYROS_LEDGER_MUTANT_TEST
