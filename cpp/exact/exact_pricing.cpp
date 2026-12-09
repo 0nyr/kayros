@@ -618,10 +618,12 @@ struct Pricer {
         if (hi < lo) return;
         Map id{{lo, lo, lo}};
         if (hi > lo) id.push_back({hi, hi, hi});
+#ifdef KAYROS_EXACT_TEST_HOOKS
         if (opt.on_crossing)
             for (int u = 0; u <= I.n; ++u)
                 for (int fid : cbucket[u])
                     if (L[fid].alive) opt.on_crossing(path(fid));
+#endif
         const bool bounded = opt.dominance && opt.backward_bound != 0;
         if (bounded) build_backward_bounds();
         std::vector<std::vector<int>> level(I.n + 1);
@@ -656,11 +658,13 @@ struct Pricer {
                         const std::optional<Q> lb = backward_bound(N);
                         if (!lb || *lb >= 0) {
                             ++st.bw_pruned;
+#ifdef KAYROS_EXACT_TEST_HOOKS
                             if (opt.on_backward_drop) {
                                 std::vector<int> suffix{u};
                                 for (int x = pid; x >= 0; x = B[x].parent) suffix.push_back(B[x].v);
                                 opt.on_backward_drop(suffix);
                             }
+#endif
                             if (limits_split(st.bw_created, 255)) break;
                             continue;
                         }

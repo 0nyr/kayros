@@ -33,12 +33,16 @@ endfunction()
 
 kayros_exact_library(kayros_exact ${KAYROS_EXACT_DIR}/exact_pricing.cpp ${KAYROS_EXACT_DIR}/curves.cpp ${KAYROS_EXACT_DIR}/ledger.cpp)
 
+# The copy of the pass that the gates of the pass link (tests/cpp/test_exact_pricing.cpp): the same sources compiled with KAYROS_EXACT_TEST_HOOKS, which adds the hooks of the audit of the backward bound (Options::on_crossing and Options::on_backward_drop). kayros_exact, which the search and the verifier link, is compiled without it. The definition is PUBLIC, so every target that links a copy with the hooks sees the same Options.
+kayros_exact_library(kayros_exact_hooks ${KAYROS_EXACT_DIR}/exact_pricing.cpp ${KAYROS_EXACT_DIR}/curves.cpp)
+target_compile_definitions(kayros_exact_hooks PUBLIC KAYROS_EXACT_TEST_HOOKS)
+
 # Command-line driver for gates and measurements on exported instances.
 add_executable(kayros_exact_price EXCLUDE_FROM_ALL ${KAYROS_EXACT_DIR}/price_tool.cpp)
 target_link_libraries(kayros_exact_price PRIVATE kayros_exact)
 
 add_executable(kayros_exact_test EXCLUDE_FROM_ALL ${KAYROS_EXACT_TEST_SOURCE})
-target_link_libraries(kayros_exact_test PRIVATE kayros_exact)
+target_link_libraries(kayros_exact_test PRIVATE kayros_exact_hooks)
 target_compile_options(kayros_exact_test PRIVATE -Wall -Wextra)
 
 # Mutation check (criterion 2 of the M2 note). Each mutant is a copy of
@@ -59,6 +63,7 @@ function(kayros_exact_mutant name from to)
     set(source ${CMAKE_CURRENT_BINARY_DIR}/mutant_${name}.cpp)
     file(WRITE ${source} "${mutated}")
     kayros_exact_library(kayros_exact_mutant_${name} ${source} ${KAYROS_EXACT_DIR}/curves.cpp)
+    target_compile_definitions(kayros_exact_mutant_${name} PUBLIC KAYROS_EXACT_TEST_HOOKS)
     add_executable(kayros_exact_mutant_test_${name} EXCLUDE_FROM_ALL ${KAYROS_EXACT_TEST_SOURCE})
     target_compile_definitions(kayros_exact_mutant_test_${name} PRIVATE KAYROS_EXACT_MUTANT_TEST)
     target_link_libraries(kayros_exact_mutant_test_${name} PRIVATE kayros_exact_mutant_${name})
@@ -130,6 +135,7 @@ function(kayros_curves_mutant name from to)
     set(source ${CMAKE_CURRENT_BINARY_DIR}/curves_mutant_${name}.cpp)
     file(WRITE ${source} "${mutated}")
     kayros_exact_library(kayros_exact_mutant_${name} ${KAYROS_EXACT_DIR}/exact_pricing.cpp ${source})
+    target_compile_definitions(kayros_exact_mutant_${name} PUBLIC KAYROS_EXACT_TEST_HOOKS)
     add_executable(kayros_exact_mutant_test_${name} EXCLUDE_FROM_ALL ${KAYROS_EXACT_TEST_SOURCE})
     target_compile_definitions(kayros_exact_mutant_test_${name} PRIVATE KAYROS_EXACT_MUTANT_TEST)
     target_link_libraries(kayros_exact_mutant_test_${name} PRIVATE kayros_exact_mutant_${name})

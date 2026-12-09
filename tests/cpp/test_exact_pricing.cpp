@@ -18,6 +18,10 @@
 // brute force, a C check fails or a J check fails, i.e. when the gates catch the mutant, and 1 when the mutant survives.
 #include "exact/exact_pricing.h"
 
+#ifndef KAYROS_EXACT_TEST_HOOKS
+#error "block B reads the test hooks of the pass: link a copy of the pass built with KAYROS_EXACT_TEST_HOOKS (kayros_exact_hooks or a mutant, cpp/exact/CMakeLists.txt)"
+#endif
+
 #include <algorithm>
 #include <climits>
 #include <array>

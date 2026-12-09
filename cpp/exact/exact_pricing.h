@@ -102,8 +102,10 @@ struct Options {
     std::optional<Q> split;
     // Backward bound of the split pass, read only with dominance on: 0 none, 1 over the routes from the start depot, 2 over the crossing labels alive at the end of the forward half. Any other value is refused.
     int backward_bound = 0;
-    // Hooks for the tests of the backward bound. on_crossing receives the path of each crossing label that is alive at the end of the forward half, empty for the depot label, before the backward half creates a label. on_backward_drop receives the customers of each backward label dropped by the bound, in route order.
+#ifdef KAYROS_EXACT_TEST_HOOKS
+    // Hooks for the tests of the backward bound, compiled only in the copies of the pass that the tests build (KAYROS_EXACT_TEST_HOOKS, cpp/exact/CMakeLists.txt). The pass that the search and the verifier link has neither the members nor their calls. on_crossing receives the path of each crossing label that is alive at the end of the forward half, empty for the depot label, before the backward half creates a label. on_backward_drop receives the customers of each backward label dropped by the bound, in route order.
     std::function<void(const std::vector<int> &)> on_crossing, on_backward_drop;
+#endif
 };
 
 struct Counters {
