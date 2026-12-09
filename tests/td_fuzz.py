@@ -1,4 +1,4 @@
-"""Random TD-instance generation for differential prover testing (M5.9).
+"""Random TD-instance generation for differential prover testing.
 
 The exact BPC prover is verified against the ILS heuristic on *random* small
 instances, the instance-level analogue of the ``pwlf_compare`` random-curve
@@ -103,11 +103,15 @@ def random_case(rng: random.Random, root: Path, *, stepwise_prob: float = 0.7,
     return family, size, name, subsample(loaded, keep, name)
 
 
-def run_ils(loaded: LoadedTDInstance, seed: int, tl: float):
-    """ILS feasible reference. Returns (checker-priced cost, routes)."""
+def _ils(loaded: LoadedTDInstance, seed: int, tl: float):
     from kayros.solve import Params, solve
 
-    sol = solve(loaded, Params(strategy="ils"), time_limit=tl, seed=seed)
+    return solve(loaded, Params(strategy="ils"), time_limit=tl, seed=seed)
+
+
+def run_ils(loaded: LoadedTDInstance, seed: int, tl: float):
+    """ILS feasible reference. Returns (checker-priced cost, routes)."""
+    sol = _ils(loaded, seed, tl)
     routes = [list(r) for r in sol.routes]
     return sol.cost, routes
 
@@ -125,7 +129,8 @@ def soundness(loaded: LoadedTDInstance, *, tl_ils: float = 5.0, tl_exact: float 
     Returns a dict with costs/status and booleans ``s1`` (cold <= ILS) and
     ``s2`` (cold == warm). ``sound`` is their conjunction.
     """
-    ils_cost, ils_routes = run_ils(loaded, seed=seed, tl=tl_ils)
+    sol = _ils(loaded, seed, tl_ils)
+    ils_cost, ils_routes = sol.cost, [list(r) for r in sol.routes]
     cold = run_exact(loaded, tl_exact)
     warm = run_exact(loaded, tl_exact, warm=ils_routes)
     # .get: a TL-hit solve (full-instance cases especially) carries no value.
@@ -134,8 +139,31 @@ def soundness(loaded: LoadedTDInstance, *, tl_ils: float = 5.0, tl_exact: float 
     s1 = not (cs == "Optimum" and cv > ils_cost + 1e-6)
     s2 = not (cs == "Optimum" and ws == "Optimum" and abs(cv - wv) > 1e-6)
     return {
-        "ils_cost": ils_cost, "ils_routes": ils_routes,
+        "ils_cost": ils_cost, "ils_exact_cost": sol.exact_cost, "ils_routes": ils_routes,
         "cold_status": cs, "cold_value": cv,
         "warm_status": ws, "warm_value": wv,
         "s1": s1, "s2": s2, "sound": s1 and s2,
+    }
+
+
+def claims(loaded: LoadedTDInstance, ils_exact_cost, ils_routes, *, tl_exact: float = 30.0) -> dict:
+    """The claims of kayros.exact.solve_exact on the case, cold and warm-started by the ILS routes.
+
+    (C1) a result with status "optimal" has an exact cost at most the exact cost of the ILS solution, and a certified dual bound equal to its cost.
+    (C2) when cold and warm are both "optimal", their certified values are equal, as rationals.
+    """
+    from kayros.exact import solve_exact
+
+    cold = solve_exact(loaded, time_limit=tl_exact)
+    warm = solve_exact(loaded, time_limit=tl_exact, initial_routes=ils_routes)
+
+    def ok(r):
+        return r.status != "optimal" or (r.exact_cost <= ils_exact_cost and r.certified_dual_bound == r.exact_cost)
+
+    c1 = ok(cold) and ok(warm)
+    c2 = not (cold.status == warm.status == "optimal" and cold.exact_cost != warm.exact_cost)
+    return {
+        "cold_status": cold.status, "cold_value": cold.exact_cost, "cold_reason": cold.termination_reason,
+        "warm_status": warm.status, "warm_value": warm.exact_cost, "warm_reason": warm.termination_reason,
+        "c1": c1, "c2": c2, "sound": c1 and c2,
     }
