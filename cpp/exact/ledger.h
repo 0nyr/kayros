@@ -1,4 +1,4 @@
-// Ledger of the Kayros exact layer (M2 design note of session 139, section 11).
+// Ledger of the Kayros exact layer (M2 design note, section 11).
 // It is the only object that may declare a run optimal. It holds the instance of
 // the exact pass, the incumbent, the open nodes of the search tree and the record
 // of the operations that changed its state. Every number it decides on is a GMP

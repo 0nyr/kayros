@@ -274,7 +274,7 @@ std::string read_file(const std::string &path) {
     return s.str();
 }
 
-// Real root masters of the s139 exact LP experiment, with the basis of each backend stored by the driver, and the
+// Real root masters of the exact LP experiment, with the basis of each backend stored by the driver, and the
 // exact value recorded by that experiment.
 void fixtures() {
     const std::string dir = KAYROS_EXACT_LP_DATA;

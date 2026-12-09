@@ -1,6 +1,6 @@
 // Command-line driver of the exact pricing pass, for gates and measurements on
-// exported instances. Same input format, options and JSON fields as the s139
-// prototype, so its gate scripts run unchanged on this build.
+// exported instances. Same input format, options and JSON fields as the earlier
+// prototype of the pass, so its gate scripts run unchanged on this build.
 //
 // Usage: kayros_exact_price INSTANCE.txt DUALS.txt [--no-dom] [--node-limit N] [--time-limit S]
 //                           [--dump-routes FILE] [--eval-paths FILE] [--neg-cap K] [--memory-limit BYTES] [--split T]

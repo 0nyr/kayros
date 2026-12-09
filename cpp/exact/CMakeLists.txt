@@ -1,7 +1,8 @@
 # Exact pricing pass of the Kayros exact layer (M2). It depends only on the
 # exact header of MAMUT-routing-lib (target MAMUTRouting::td_exact, GMP) and on
-# the standard library. Nothing links it yet, so every target here is excluded
-# from the default build and the wheel is unchanged.
+# the standard library. The search links kayros_exact (cpp/lera/CMakeLists.txt).
+# Every target defined here is excluded from the default build, so the wheel
+# builds only what the search links.
 #
 # Used from the top-level CMakeLists.txt, or alone:
 #   cmake -S cpp/exact -B build-exact -DMAMUTRouting_DIR="$(python -m mamut_routing_lib.cmake)"
@@ -9,7 +10,8 @@
 # kayros_exact_tests builds and runs the gates (tests/cpp/test_exact_pricing.cpp)
 # on the pass and the mutation check on mutated copies of the pass and of its curve operations, then the
 # tests of the ledger (tests/cpp/test_ledger.cpp), which run the verifier
-# kayros_ledger_verify, and the mutation check on mutated copies of the ledger.
+# kayros_ledger_verify, and the mutation check on mutated copies of the ledger
+# and of the predicate of the pass that the ledger reads (Instance::no_windows).
 cmake_minimum_required(VERSION 3.26)
 project(kayros_exact LANGUAGES CXX)
 

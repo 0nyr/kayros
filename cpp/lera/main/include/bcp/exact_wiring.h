@@ -1,5 +1,5 @@
 // kayros-owned helpers of the wiring between the search and the ledger of the
-// exact layer (M2 design note of session 139, section 12). Not trusted. A
+// exact layer (M2 design note, section 12). Not trusted. A
 // mistake here can only make the ledger refuse an operation or the search
 // stall, since only a verdict of the ledger removes a node.
 //

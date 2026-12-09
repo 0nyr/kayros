@@ -1,5 +1,5 @@
 // Exact LP multipliers of the restricted master (Kayros exact layer, M2 design
-// note of session 139, section 3 element 3 and Claim 10).
+// note, section 3 element 3 and Claim 10).
 //
 // The binary64 LP backend proposes an optimal basis. This component solves that
 // basis in GMP rationals, tests it for exact primal and dual feasibility, and
@@ -76,8 +76,8 @@ struct Solution {
     int degenerate_pivots = 0;
 };
 
-// Default budget of exact pivots per call. See the step 4 report of session
-// 139 for the measurements it is chosen from.
+// Default budget of exact pivots per call, chosen from measurements made during
+// the development of the exact layer.
 constexpr int default_pivot_budget = 100;
 
 // Solves the master exactly from the start basis. The entering variable has

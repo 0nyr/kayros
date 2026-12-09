@@ -55,7 +55,7 @@ public:
 	std::function<void(goc::Duration, double, const std::string&)> on_bound;
 	BCPIncumbentCallback on_incumbent; // optional; called on every new UB.
 
-	// Exact mode (M2 design note of session 139, sections 11 and 12). When set,
+	// Exact mode (M2 design note, sections 11 and 12). When set,
 	// the ledger alone removes nodes, holds the incumbent and decides the
 	// status Optimum (Ledger::certified). The search prunes against its U only.
 	// When it is null (the bridge could not build it), the search runs as

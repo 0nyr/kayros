@@ -1,4 +1,4 @@
-// Exact pricing pass of the Kayros exact layer (M2 design note of session 139,
+// Exact pricing pass of the Kayros exact layer (M2 design note,
 // Claims 7 to 9). Forward labeling over elementary routes in GMP rationals, on
 // the curves of the exact header of MAMUT-routing-lib (td_exact.hpp), with
 // full dominance on whole labels. No binary64 value takes part in a decision.
