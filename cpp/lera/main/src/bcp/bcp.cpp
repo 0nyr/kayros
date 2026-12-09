@@ -434,7 +434,7 @@ BCP::Exit BCP::SolveNodeExact(Node* node)
 	if (cg_log.status == CGStatus::TimeLimitReached) { log.status = BCStatus::TimeLimitReached; return Exit::Stop; }
 	if (cg_log.status == CGStatus::MemoryLimitReached) { log.status = BCStatus::MemoryLimitReached; return Exit::Stop; }
 	if (cg_log.status == CGStatus::Unbounded) fail("Node relaxation can not be unbounded.");
-	// Not reachable with the artificial columns (design note, section 12).
+	// Not reachable: the artificial columns keep the master feasible (Claim 11).
 	if (cg_log.status == CGStatus::Infeasible) { ++cg_infeasible_count; Unresolve("cg_infeasible"); return Exit::Stop; }
 	if (cg_log.status != CGStatus::Optimum) { Unresolve("cg_unresolved"); return Exit::Stop; }
 	// A binary64 integral optimum is offered first, so that a cold start has an
@@ -500,7 +500,7 @@ BCP::Exit BCP::ExactLoop(Node* node, CGExecutionLog& cg_log, bool at_pop)
 			node->exact_mult = wiring::multipliers_of(sol, n, (int)spf->cuts.size(),
 				[&](int c) { return spf->CutCustomers(c); });
 			// The value the ledger computes from these multipliers when the pass
-			// finds no negative route (Claim 1 with Delta = 0).
+			// finds no negative route (the bound of a node, Claim 1, with Delta = 0).
 			ExactCost value = 0;
 			for (const auto& p: node->exact_mult.pi) value += p;
 			for (const auto& g: node->exact_mult.sigma) value += g;

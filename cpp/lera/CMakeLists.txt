@@ -228,7 +228,7 @@ if(LERA_LP_BACKEND STREQUAL "cplex")
     target_sources(kayros_test_ordered_valuation PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/goc/src/linear_programming/highs/matrix_formulation.cpp)
 endif()
-# Negative checks of the wiring to the ledger (M2 step 5). Each mutant is a copy
+# Negative checks of the wiring to the ledger. Each mutant is a copy
 # of bcp.cpp with 1 exit of the wiring broken, written at configure time so that
 # bcp.cpp carries no switch, compiled into its own copy of test_node_loop.cpp.
 # Its object defines every symbol of bcp.cpp, so the linker never takes bcp.cpp

@@ -1,4 +1,4 @@
-// Verifier of a ledger record (criterion 6 of the M2 design note, section 11).
+// Verifier of a ledger record (ledger.h).
 // It builds a new ledger from the header of the record and replays every offer,
 // branch and close with its stored arguments, recomputing every exact pass and
 // every bound. It links the exact library only (exact pass, ledger, the exact

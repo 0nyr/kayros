@@ -35,7 +35,7 @@ Ledger::Ledger(InstanceData data, std::optional<int> fleet)
     open_[0] = Node{};
 }
 
-// Claim 2. Left forbids (i, j). Right forbids every other arc out of i and every
+// The 2 children of a branching hold every solution of the node (Claim 2). Left forbids (i, j). Right forbids every other arc out of i and every
 // other arc into j, k ranging over all vertices. Tail 0 is the start depot and
 // head 0 the end depot, so right forbids (i, 0) and (0, j). Self loops are not
 // arcs of the pass and are skipped.
@@ -140,7 +140,7 @@ bool Ledger::reaches(const Q &L) const { return L >= *U_; }
 
 int Ledger::backward_bound() const { return instance_.no_windows ? 2 : 0; }
 
-// Claim 1 with the Delta of Claim 9. The checks below make every input valid for
+// The bound of a node (Claim 1) with the exact Delta of the pass (Claim 9). The checks below make every input valid for
 // price, which therefore does not throw on them.
 CloseOutcome Ledger::close(int node, const std::vector<std::array<int, 3>> &cuts, const std::vector<Q> &pi,
                            const std::vector<Q> &sigma, const Limits &limits, const std::optional<Q> &split) {

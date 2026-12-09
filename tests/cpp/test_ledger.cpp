@@ -1,5 +1,4 @@
-// Tests of the ledger of the exact layer (M2 design note, section 11) and of its
-// verifier program (criterion 6).
+// Tests of the ledger of the exact layer and of its verifier program.
 //
 // E2E  a test driver plays the search without any LP. At each node it takes the
 //      cost-sharing multipliers pi_i = min c(r)/|r| over the routes r of the node
@@ -18,7 +17,7 @@
 //
 // The brute force uses only the header (td::Arc, td::Customer, td::route_timing),
 // and the routes of a node are selected by a predicate on the route written from
-// Claim 2, not from the forbidden arcs of the ledger.
+// the branching rule (Claim 2), not from the forbidden arcs of the ledger.
 //
 // The exit code is 0 when every check passes. Built against a mutated copy of the ledger
 // (KAYROS_LEDGER_MUTANT_TEST) it exits 0 only when some check fails, i.e. when
@@ -213,7 +212,7 @@ std::optional<std::pair<Q, Routes>> partition(const Brute &b, const std::map<std
     return out;
 }
 
-// Claim 2 as a predicate on a route. Left forbids traversing i -> j, right asks
+// The branching rule (Claim 2) as a predicate on a route. Left forbids traversing i -> j, right asks
 // that the vertex after i is j and the vertex before j is i whenever i or j is on
 // the route (the depot counts as a vertex before the first and after the last).
 bool allowed(const std::vector<int> &r, const std::vector<ex::Decision> &decisions) {
@@ -241,7 +240,7 @@ struct Reference {
     std::map<std::vector<int>, Q> negatives;
 };
 
-// delta and L of Claim 1 from the routes of the node, computed without the pass.
+// delta and the bound L of a node (Claim 1) from the routes of the node, computed without the pass.
 Reference reference(const std::map<std::vector<int>, Q> &R, int n, int kappa, const std::vector<Q> &pi,
                     const std::vector<std::array<int, 3>> &cuts, const std::vector<Q> &sigma) {
     Reference ref;
@@ -714,7 +713,7 @@ void hand_gates(std::string *prune_record, std::string *cut_record) {
         if (opt) {
             ex::Ledger L(d, std::nullopt);
             L.offer(opt->second);
-            // Large multipliers make dominance rare (Claim 7 shifts by their difference)
+            // Large multipliers make dominance rare (the dominance rule, Claim 7, shifts by their difference)
             // and keep the bound far below U, so no close below removes the node.
             std::vector<Q> pi(8, Q(100));
             pi[0] = 0;

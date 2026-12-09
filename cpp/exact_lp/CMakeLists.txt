@@ -1,4 +1,4 @@
-# Exact LP multipliers of the restricted master (Kayros exact layer, M2 step 4).
+# Exact LP multipliers of the restricted master (Kayros exact layer).
 # The library depends only on GMP, taken from the exact header target of
 # MAMUT-routing-lib as in cpp/exact. Nothing links it yet, so every target is
 # excluded from the default build and the wheel is unchanged.

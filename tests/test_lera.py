@@ -35,7 +35,7 @@ def test_cold_result_and_callbacks(instance_path):
     result = solve_exact(instance_path, verify=True, time_limit=120, on_incumbent=lambda event, routes: events.append((event, routes)))
     loaded = load_td_instance(instance_path)
     assert isinstance(result, ExactResult)
-    # The ledger certified the run and the final gate passed (M2 step 5).
+    # The ledger certified the run and the final gate passed.
     assert result.status == "optimal" and result.termination_reason == "search_closed"
     assert result.raw["exact_log"]["status"] == "Optimum" and result.raw["ledger"]["certified"]
     assert result.certified_dual_bound == result.exact_cost and result.certified_gap == 0 and result.objective == "Duration"

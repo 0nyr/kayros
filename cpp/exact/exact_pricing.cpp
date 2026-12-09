@@ -130,7 +130,7 @@ Shadow shadow(const Map &f) {
 // True only if the exact test curve_dominated(f, g, delta) returns false. It looks for
 // a knot x_i of f and a knot x_j of g with x_j <= x_i + delta and g_j.at > f_i.at, both
 // certified by the bounds. Then either x_i + delta is beyond the last x of g, or, since g
-// is nondecreasing (Claim 6), g(x_i + delta) >= g_j.at > f(x_i) at the breakpoint x_i,
+// is nondecreasing (every map is, Claim 6), g(x_i + delta) >= g_j.at > f(x_i) at the breakpoint x_i,
 // which the exact scan compares. A rejection is never turned into an acceptance.
 bool shadow_rejects(const Shadow &f, const Shadow &g, double delta_lo) {
     std::size_t j = 0;
@@ -307,7 +307,7 @@ struct Pricer {
         return {r.rbegin(), r.rend()};
     }
 
-    // Claim 8: capacity, and t0 + d(v, w) > close_w with t0 the earliest ready time.
+    // Unreachable customers (Claim 8): capacity, and t0 + d(v, w) > close_w with t0 the earliest ready time.
     void set_unreachable(Label &l) {
         l.U = l.V;
         const Q &t0 = l.f.front().at;
@@ -318,7 +318,7 @@ struct Pricer {
         }
     }
 
-    // The term pen of Claim 7: the cut multipliers of the cuts that M has met once and L has not met exactly once.
+    // The term pen of the dominance rule (Claim 7): the cut multipliers of the cuts that M has met once and L has not met exactly once.
     Q penalty(const Label &M, const Label &L) const {
         Q pen = 0;
         for (std::size_t c = 0; c < cuts.size(); ++c)
@@ -326,7 +326,7 @@ struct Pricer {
         return pen;
     }
 
-    // Claim 7: M dominates L.
+    // Dominance rule (Claim 7): M dominates L.
     bool dominates(const Label &M, const Label &L) {
         ++res.counters.dom_tests;
         if ((M.U & ~L.U).any() || M.q > L.q) return false;
@@ -648,7 +648,7 @@ struct Pricer {
                     N.V[u] = true, N.p += pi[u];
                     for (int c : cuts_of[u])
                         if (N.cnt[c] < 2 && ++N.cnt[c] == 2) N.cp += w[c];
-                    // Claim 8 by the capacity alone, since no prefix of the label visits a customer that does not fit.
+                    // Unreachable customers (Claim 8) by the capacity alone, since no prefix of the label visits a customer that does not fit.
                     N.U = N.V;
                     for (int x = 1; x <= I.n; ++x)
                         if (!N.V[x] && N.q + I.dem[x] > I.cap) N.U[x] = true;

@@ -1,4 +1,4 @@
-// Gates of the exact pricing pass (M2 design note, section 8, criteria 1 and 2),
+// Gates of the exact pricing pass and its mutation check,
 // on small generated instances and on hand-made ones.
 //
 // G1  the leg code of the pass gives td::route_timing on every customer sequence.
@@ -1974,7 +1974,7 @@ int main() {
 #endif
     }
     try {
-#ifndef KAYROS_EXACT_MUTANT_TEST  // the mutation check counts minima only (criterion 2)
+#ifndef KAYROS_EXACT_MUTANT_TEST  // the mutation check counts minima only
         curve_gates(t);
         shadow_gates(t);
         limit_gates(t);

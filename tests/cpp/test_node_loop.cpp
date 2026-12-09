@@ -1,5 +1,4 @@
-// Wiring of the search to the ledger of the exact layer (M2 design note,
-// section 12). The helpers of bcp/exact_wiring.h, and whole searches
+// Wiring of the search to the ledger of the exact layer. The helpers of bcp/exact_wiring.h, and whole searches
 // in exact mode on small instances whose optimum is known.
 //
 // Built twice. Without KAYROS_WIRING_MUTANT_TEST it checks that the searches

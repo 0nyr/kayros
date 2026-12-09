@@ -1,5 +1,5 @@
 // kayros-owned helpers of the wiring between the search and the ledger of the
-// exact layer (M2 design note, section 12). Not trusted. A
+// exact layer. Not trusted. A
 // mistake here can only make the ledger refuse an operation or the search
 // stall, since only a verdict of the ledger removes a node.
 //
@@ -96,7 +96,7 @@ Multipliers multipliers_of(const kayros::exact_lp::Solution& sol, int n, int cut
 
 // Exact cost of a route as the ledger saw it, from its exact reduced cost and
 // the multipliers of the close, c(r) = rc + sum of pi over r + sum of sigma over
-// the cuts that r visits at least twice (design note, section 1).
+// the cuts that r visits at least twice (the reduced cost of the pass).
 inline Q cost_from_reduced(const std::vector<int>& customers, const Q& rc, const Multipliers& m) {
 	Q c = rc;
 	for (int v: customers) c += m.pi.at(v);

@@ -1,10 +1,13 @@
-// Ledger of the Kayros exact layer (M2 design note, section 11).
+// Ledger of the Kayros exact layer.
 // It is the only object that may declare a run optimal. It holds the instance of
 // the exact pass, the incumbent, the open nodes of the search tree and the record
 // of the operations that changed its state. Every number it decides on is a GMP
 // rational. The only binary64 values it reads are the instance inputs, which the
 // profile defines as binary64, and the optional time and memory limits of close,
 // which can only make the pass unresolved and the close refused.
+//
+// The claims cited by number in the comments of the exact layer (Claim 1 to Claim 11) are those of its soundness argument. That argument (claims and proofs) and the tests made for it were written and checked internally and are not part of this repository. Each comment says in words what it relies on. The tests in tests/cpp check this code.
+// Claim 1: the bound L of a node computed from the multipliers and Delta of a close is at most the cost of every solution of the node. Claim 2: the 2 children of a branching on an arc together hold every solution of the node. Claim 3: when no node is open, an incumbent of exact cost U is optimal. Claim 9: the exact pass gives the exact Delta of the node.
 //
 // Operations. Each either succeeds or changes nothing, and a refused operation is
 // never recorded.
@@ -28,7 +31,7 @@
 // The record holds 1 line per accepted offer and branch, and 1 close line per node removed
 // by close or prune. write() serialises it with a header that rebuilds the
 // instance, and replay() rebuilds a new ledger from such a file and replays it
-// (criterion 6, program ledger_verify).
+// (program ledger_verify).
 //
 // A close made with the split pass ends its line with the 2 tokens "split T", T the split time as an exact rational in the form of the other rationals of the record. The replay runs the split pass at that T. A close line without them replays with the forward pass, as every record written before the split pass existed. Nothing else of the record depends on the pass.
 #pragma once

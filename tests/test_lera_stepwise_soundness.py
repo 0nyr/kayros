@@ -189,7 +189,7 @@ def _exact_cold_result(name):
 
 
 def test_exact_path_rifki2_n20_is_sound():
-    # Since the ledger decides Optimum (M2 step 5), the root of Rifki-2 n=20
+    # Since the ledger decides Optimum, the root of Rifki-2 n=20
     # needs 1 exact pass of 320 to 410 s, beyond this 300 s budget. The run
     # certifies at 7378 in 368 s (HiGHS) and 433 s (CPLEX). Within 300 s it
     # must end on the time limit without claim.

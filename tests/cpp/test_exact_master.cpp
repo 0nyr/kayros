@@ -1,5 +1,4 @@
-// Exact column costs in the master (M2 step 2 of the design note
-// reports/design/2026-11-26-m2-exact-soundness-design.md in the workspace).
+// Exact column costs in the master.
 // The master keeps the exact cost of every column and gives its nearest
 // binary64 value to the LP. The bridge evaluates each route with the exact
 // header and refuses a route that the header finds infeasible. The master
@@ -176,7 +175,7 @@ static void search()
         solver::BCP bcp(s.D, &s.spf);
         VRPSolution solution(INFTY, {});
         auto log = s.Run(bcp, &solution);
-        // Without a ledger the search is never optimal (M2 step 5), see test_node_loop.cpp.
+        // Without a ledger the search is never optimal, see test_node_loop.cpp.
         require(name(log.status) == "Unresolved" && bcp.unresolved_reason == "ledger_unavailable", "exact incumbent search status " + name(log.status));
         require(bcp.ExactIncumbentValue() && *bcp.ExactIncumbentValue() == ExactCost(3, 10), "exact incumbent value 3/10");
         require(log.best_int_value.IsSet() && *log.best_int_value == 0.3 && 0.1 + 0.2 != 0.3,

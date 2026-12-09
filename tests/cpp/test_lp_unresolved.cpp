@@ -1,4 +1,4 @@
-// An LP outcome that the backend does not map to a known status must stop the search without incumbent or bound (defect D1 of the M2 inventory). The test runs on both LP backends. An iteration limit of 0 with presolve off gives a status that the wrapper does not map (HiGHS kIterationLimit, CPLEX CPX_STAT_ABORT_IT_LIM). The search cases inject DidNotStart, the status that an unmapped LP status produced before the repair, and Unresolved.
+// An LP outcome that the backend does not map to a known status must stop the search without incumbent or bound. The test runs on both LP backends. An iteration limit of 0 with presolve off gives a status that the wrapper does not map (HiGHS kIterationLimit, CPLEX CPX_STAT_ABORT_IT_LIM). The search cases inject DidNotStart, the status that an unmapped LP status produced before the repair, and Unresolved.
 #include <goc/goc.h>
 
 #include <cstdlib>
@@ -129,7 +129,7 @@ struct Search
 static void search()
 {
     // Control, the search closes at 2 after branching. Without a ledger the
-    // status is Unresolved for that reason only (M2 step 5).
+    // status is Unresolved for that reason only.
     {
         Search s;
         VRPSolution solution(INFTY, {});

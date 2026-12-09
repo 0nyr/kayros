@@ -1,4 +1,4 @@
-# Exact pricing pass of the Kayros exact layer (M2). It depends only on the
+# Exact pricing pass of the Kayros exact layer. It depends only on the
 # exact header of MAMUT-routing-lib (target MAMUTRouting::td_exact, GMP) and on
 # the standard library. The search links kayros_exact (cpp/lera/CMakeLists.txt).
 # Every target defined here is excluded from the default build, so the wheel
@@ -45,7 +45,7 @@ add_executable(kayros_exact_test EXCLUDE_FROM_ALL ${KAYROS_EXACT_TEST_SOURCE})
 target_link_libraries(kayros_exact_test PRIVATE kayros_exact_hooks)
 target_compile_options(kayros_exact_test PRIVATE -Wall -Wextra)
 
-# Mutation check (criterion 2 of the M2 note). Each mutant is a copy of
+# Mutation check. Each mutant is a copy of
 # exact_pricing.cpp with 1 piece of text replaced, written at configure time,
 # so the trusted source carries no switch. Configuration fails when the text
 # does not occur exactly once. The gates built on a mutant must report a wrong
@@ -145,7 +145,7 @@ endfunction()
 # The special case of a 1-point outer map that keeps the earliest departure of a plateau, where the latest is needed.
 kayros_curves_mutant(compose_single_point "    MapArc arc(outer);" "    if (outer.size() == 1) {\n        Map r;\n        for (auto &k : inner) if (k.at == outer.front().x) r.push_back({k.x, outer.front().at, outer.front().at});\n        if (r.size() > 1) r.resize(1);\n        return r;\n    }\n    MapArc arc(outer);")
 
-# Verifier of a ledger record (criterion 6). It links kayros_exact only, whose
+# Verifier of a ledger record. It links kayros_exact only, whose
 # only dependency is MAMUTRouting::td_exact (the header and GMP). This directory
 # configures on its own without cpp/lera or an LP backend, so the verifier cannot
 # reach them. The checks below fail the configuration if a link is added.

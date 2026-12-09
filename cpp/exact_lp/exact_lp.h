@@ -1,5 +1,6 @@
-// Exact LP multipliers of the restricted master (Kayros exact layer, M2 design
-// note, section 3 element 3 and Claim 10).
+// Exact LP multipliers of the restricted master (Kayros exact layer). The
+// bound of a node holds for any multipliers (Claim 10 of the soundness
+// argument, see exact_pricing.h).
 //
 // The binary64 LP backend proposes an optimal basis. This component solves that
 // basis in GMP rationals, tests it for exact primal and dual feasibility, and
@@ -12,7 +13,7 @@
 // holds for any multipliers. It decides only whether the bound is good. It has
 // no phase 1. A basis that is singular or not exactly primal feasible is unresolved, as is a
 // basis that needs more pivots than the budget. The master keeps artificial
-// columns (Claim 11) and the backend provides a basis at every round, so neither
+// columns, which keep it feasible (Claim 11), and the backend provides a basis at every round, so neither
 // case is expected in the search.
 #pragma once
 

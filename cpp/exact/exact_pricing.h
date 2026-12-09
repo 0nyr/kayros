@@ -1,7 +1,10 @@
-// Exact pricing pass of the Kayros exact layer (M2 design note,
-// Claims 7 to 9). Forward labeling over elementary routes in GMP rationals, on
+// Exact pricing pass of the Kayros exact layer: the dominance rule of labels
+// (Claim 7), the test of unreachable customers (Claim 8) and the exact minimum
+// reduced cost of a node (Claim 9). Forward labeling over elementary routes in GMP rationals, on
 // the curves of the exact header of MAMUT-routing-lib (td_exact.hpp), with
 // full dominance on whole labels. No binary64 value takes part in a decision.
+//
+// The claims cited by number in the comments of the exact layer (Claim 1 to Claim 11) are those of its soundness argument. That argument (claims and proofs) and the tests made for it were written and checked internally and are not part of this repository. Each comment says in words what it relies on. The tests in tests/cpp check this code.
 //
 // With dominance on, a label is dropped when it is created, before any dominance test and before it is stored, if a lower bound of the reduced cost of every completion of the label to the end depot is at least 0 (completion bound).
 //
@@ -62,7 +65,7 @@ struct Instance {
     std::vector<Q> win_close, service;              // 1..n
     std::vector<std::optional<td::Arc>> arc;        // (n+1)^2, index i*(n+1)+j, j = 0 is the end depot
     std::vector<bool> reach;                        // (n+1)^2, a path from v to w exists
-    std::vector<Q> dmin;                            // (n+1)^2, Claim 8 lower bound d(v, w) where reach holds
+    std::vector<Q> dmin;                            // (n+1)^2, lower bound d(v, w) of the test of unreachable customers (Claim 8) where reach holds
     std::vector<Q> mt;                              // (n+1)^2, least arrival - departure over the knots of the arc, 0 without arc
     // True iff, with [start, end] the horizon of the ATFs, every customer has no window or a window that opens at or before start and closes at or after end, the depot has no close or a close at or after end, and the depot departure interval [low, high] covers the horizon. This is a speed rule: it decides where the ledger runs the backward bound, which pays on instances without time windows. It does not state that the instance is unconstrained in time. An arrival at the end depot can come after end, so a depot close equal to end can still cut arrivals, and the bound is then on. The soundness of the bound does not depend on this rule: the bound is valid with any windows and depot close. The comparisons are exact, on the values that the pass uses (td::exact of the binary64 inputs, no window is clipped), with no tolerance. A pure function of the constructor inputs, computed once. The ledger reads it to set Options.backward_bound (ledger.h).
     bool no_windows = false;
@@ -155,7 +158,7 @@ Q min_duration(const Map &f);
 // Exact duration of the route 0, customers..., 0 with the leg code, or none when infeasible.
 std::optional<Q> path_duration(const Instance &I, const std::vector<int> &customers);
 
-// Condition (c) of Claim 7 as decided in the note: y = x + delta <= last x of g and
+// Condition (c) of the dominance rule (Claim 7), in the form the soundness argument proves: y = x + delta <= last x of g and
 // g(max(y, first x of g)) <= f(x) for every x of the domain of f. f is the curve
 // of the dominated label L, g that of the dominator M. scans counts merge scans.
 bool curve_dominated(const Map &f, const Map &g, const Q &delta, long long *scans = nullptr);

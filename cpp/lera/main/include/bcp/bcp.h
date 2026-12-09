@@ -55,7 +55,7 @@ public:
 	std::function<void(goc::Duration, double, const std::string&)> on_bound;
 	BCPIncumbentCallback on_incumbent; // optional; called on every new UB.
 
-	// Exact mode (M2 design note, sections 11 and 12). When set,
+	// Exact mode (the ledger of cpp/exact/ledger.h). When set,
 	// the ledger alone removes nodes, holds the incumbent and decides the
 	// status Optimum (Ledger::certified). The search prunes against its U only.
 	// When it is null (the bridge could not build it), the search runs as
@@ -72,7 +72,7 @@ public:
 	// and the count of each reason.
 	std::string unresolved_reason;
 	std::map<std::string, int> unresolved_counts;
-	// 1 entry per run of the node loop of section 3, at processing or at a pop.
+	// 1 entry per run of the node loop (ExactLoop), at processing or at a pop.
 	struct ExactNodeVisit {
 		int ledger_id = -1;
 		bool at_pop = false;       // the loop started from the multipliers stored at processing
@@ -214,9 +214,9 @@ private:
 	// ledger (to be queued or branched), or the run stops without claim.
 	enum class Exit { Removed, Open, Stop };
 	// Column generation at the node (forbidden arcs set first), then the node
-	// loop of section 3 while it is CG optimal, then a prune.
+	// loop (ExactLoop) while it is CG optimal, then a prune.
 	Exit SolveNodeExact(Node* node);
-	// The node loop of section 3 on a node whose column generation is optimal.
+	// The node loop on a node whose column generation is optimal.
 	// With at_pop, the first round closes with the multipliers stored on the
 	// node, whose value reaches U, without column generation or exact LP.
 	Exit ExactLoop(Node* node, goc::CGExecutionLog& cg_log, bool at_pop = false);
