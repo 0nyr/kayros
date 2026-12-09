@@ -66,10 +66,10 @@ Instance::Instance(long long capacity, double lo, double hi, std::optional<doubl
     low = std::max(td::exact(lo), domain.start());
     high = std::min(td::exact(hi), domain.end());
     if (depot_close) close = td::exact(*depot_close);
-    // The instance has no time window when the inputs give no depot close and no customer window, and the departure bounds do not cut the horizon of the ATFs. A window that spans the horizon still counts as a window.
-    no_windows = !close && low <= domain.start() && high >= hend;
+    // The instance has no time window when no constraint restricts time within the horizon [start, end] of the ATFs. The test reads the exact values that the pass uses, without tolerance: low, high and close above, win_close, and the opening of each window as td::exact of its binary64 input, the conversion by which td::Customer stores it. Neither clips a window.
+    no_windows = low <= domain.start() && high >= hend && (!close || *close >= hend);
     for (int v = 1; v <= n; ++v)
-        if (has_win[v]) no_windows = false;
+        if (has_win[v] && (td::exact(customers[v - 1].window->first) > domain.start() || win_close[v] < hend)) no_windows = false;
     // d(v, w) = shortest path with weights m(i, j) + s_j through customers only, minus s_w.
     // A lower bound of (arrival at w) - (ready time at v) along any path: travel >= m, waiting >= 0.
     std::vector<Q> D(N * N);

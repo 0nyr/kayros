@@ -228,10 +228,15 @@ function(kayros_ledger_pass_mutant name from to)
     set(KAYROS_EXACT_TEST_RUNS ${KAYROS_EXACT_TEST_RUNS} COMMAND kayros_ledger_mutant_test_${name} PARENT_SCOPE)
     set(KAYROS_LEDGER_MUTANTS ${KAYROS_LEDGER_MUTANTS} ${name} PARENT_SCOPE)
 endfunction()
-kayros_ledger_pass_mutant(no_windows_customers "if (has_win[v]) no_windows = false;" "{}")
-kayros_ledger_pass_mutant(no_windows_first_customer "if (has_win[v]) no_windows = false;" "if (has_win[v] && v == 1) no_windows = false;")
-kayros_ledger_pass_mutant(no_windows_close "no_windows = !close && " "no_windows = ")
-kayros_ledger_pass_mutant(no_windows_departure "low <= domain.start() && high >= hend;" "true;")
+# Each mutant either ignores a constraint that restricts time (caught by a variant tighter by 1 binary64 step, bound off) or counts as a restriction a window or close that spans the horizon (caught by a variant over the horizon, bound on).
+kayros_ledger_pass_mutant(no_windows_ignores_windows "if (has_win[v] && (" "if (false && (")
+kayros_ledger_pass_mutant(no_windows_ignores_opening "td::exact(customers[v - 1].window->first) > domain.start() || " "")
+kayros_ledger_pass_mutant(no_windows_ignores_closing " || win_close[v] < hend)) no_windows = false;" ")) no_windows = false;")
+kayros_ledger_pass_mutant(no_windows_ignores_depot_close "(!close || *close >= hend)" "true")
+kayros_ledger_pass_mutant(no_windows_ignores_departure "low <= domain.start() && high >= hend && " "")
+kayros_ledger_pass_mutant(no_windows_any_window "has_win[v] && (td::exact(customers[v - 1].window->first) > domain.start() || win_close[v] < hend)" "has_win[v]")
+kayros_ledger_pass_mutant(no_windows_closing_at_end "win_close[v] < hend" "win_close[v] <= hend")
+kayros_ledger_pass_mutant(no_windows_any_depot_close "(!close || *close >= hend)" "!close")
 
 add_custom_target(kayros_exact_tests ${KAYROS_EXACT_TEST_RUNS}
     COMMENT "Running the gates of the exact pricing pass, the tests of the ledger and the mutation checks"

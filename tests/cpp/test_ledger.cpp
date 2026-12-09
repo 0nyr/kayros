@@ -14,7 +14,7 @@
 // REC  exact text forms, record round trip through the verifier program, and
 //      tampered records that the verifier must refuse.
 // SPL  E2E runs whose closes use the split pass at a split time that varies by node. They certify the same U, their records carry the split times and pass the verifier, a record with the split time of a close changed to another value or removed still passes (any split time gives the same Delta), and a record with a changed Delta or L, or a malformed split time, is refused.
-// RULE the backward bound of the split pass is on exactly on the instances without time windows. Random instances are stripped of every window and of the depot close, with the departure interval set to the horizon, and compared with 3 variants: 1 customer with a window that spans the horizon, a depot close at the horizon end, and a departure lower bound inside the horizon. The ledger must state 2 on the first and 0 on the variants, and its split close must run the pass with that value: its counters of backward labels created and dropped must equal those of the pass called with the option at that value, at the same split time and multipliers, and Delta and L must equal those of a forward close. The block counts the variants on which the pass with the option at 2 drops backward labels, so that the value 0 is observable there. Split E2E runs on the instances without windows certify the U of the brute force, and the verifier certifies their records and states the value.
+// RULE the backward bound of the split pass is on exactly on the instances without time windows, i.e. when no window, depot close or departure bound restricts time within the horizon [0, 128] of the ATFs. Random instances are stripped of every window and of the depot close, with the departure interval set to the horizon, and compared with variants. On 3 variants the bound must be on: every customer with the window [0, 128], the depot close at 128, and both. On 6 it must be off: 1 window that opens 1 binary64 step after 0 or closes 1 step before 128, the depot close 1 step before 128, the departure interval starting at 1 or ending 1 step before 128, and 1 window [10, 20]. The ledger must state 2 or 0 accordingly, and its split close must run the pass with that value: its counters of backward labels created and dropped must equal those of the pass called with the option at that value, at the same split time and multipliers, and Delta and L must equal those of a forward close. The block counts the variants on which the pass with the option at 2 drops backward labels, so that the value 0 is observable there. Split E2E runs on the instances without windows certify the U of the brute force, and the verifier certifies their records and states the value.
 //
 // The brute force uses only the header (td::Arc, td::Customer, td::route_timing),
 // and the routes of a node are selected by a predicate on the route written from
@@ -28,6 +28,7 @@
 #include <sys/wait.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -40,6 +41,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #ifndef KAYROS_LEDGER_VERIFY_PATH
@@ -977,16 +979,35 @@ void rule_gates() {
         // The ATFs of random_atf span [0, 128].
         base.lo = 0, base.hi = 128, base.depot_close.reset();
         for (auto &c : base.customers) c.window.reset();
-        std::vector<std::pair<std::string, ex::InstanceData>> variants{{"no window", base}};
-        variants.push_back({"1 window over the horizon", base});
-        variants.back().second.customers[static_cast<std::size_t>(seed % n)].window = std::make_pair(0.0, 128.0);
-        variants.push_back({"depot close at the horizon end", base});
-        variants.back().second.depot_close = 128.0;
-        variants.push_back({"departure after the horizon start", base});
-        variants.back().second.lo = 1;
+        const double after0 = std::nextafter(0.0, 1.0), before128 = std::nextafter(128.0, 0.0);
+        const std::size_t k = static_cast<std::size_t>(seed % n);
+        // (name, bound on, instance)
+        std::vector<std::tuple<std::string, bool, ex::InstanceData>> variants{{"no window", true, base}};
+        const auto add = [&](const std::string &name, bool on, const std::function<void(ex::InstanceData &)> &change) {
+            ex::InstanceData d = base;
+            change(d);
+            variants.emplace_back(name, on, d);
+        };
+        add("every window over the horizon", true, [](ex::InstanceData &d) { for (auto &c : d.customers) c.window = std::make_pair(0.0, 128.0); });
+        add("depot close at the horizon end", true, [](ex::InstanceData &d) { d.depot_close = 128.0; });
+        add("every window and the depot close over the horizon", true, [](ex::InstanceData &d) {
+            for (auto &c : d.customers) c.window = std::make_pair(0.0, 128.0);
+            d.depot_close = 128.0;
+        });
+        add("1 window opening 1 step after the horizon start", false, [&](ex::InstanceData &d) {
+            for (auto &c : d.customers) c.window = std::make_pair(0.0, 128.0);
+            d.customers[k].window = std::make_pair(after0, 128.0);
+        });
+        add("1 window closing 1 step before the horizon end", false, [&](ex::InstanceData &d) {
+            for (auto &c : d.customers) c.window = std::make_pair(0.0, 128.0);
+            d.customers[k].window = std::make_pair(0.0, before128);
+        });
+        add("depot close 1 step before the horizon end", false, [&](ex::InstanceData &d) { d.depot_close = before128; });
+        add("departure after the horizon start", false, [](ex::InstanceData &d) { d.lo = 1; });
+        add("departure ending 1 step before the horizon end", false, [&](ex::InstanceData &d) { d.hi = before128; });
+        add("1 window inside the horizon", false, [&](ex::InstanceData &d) { d.customers[k].window = std::make_pair(10.0, 20.0); });
         ++instances;
-        for (const auto &[name, d] : variants) {
-            const bool on = name == "no window";
+        for (const auto &[name, on, d] : variants) {
             const std::string tag = "rule seed " + std::to_string(seed) + " " + name;
             const Brute b = brute_force(d);
             const auto worst = partition(b, b.routes, n, false);
@@ -1030,7 +1051,7 @@ void rule_gates() {
                 if (on && spl.counters.bw_pruned > 0) ++dropped_with_rule;
                 if (!on && with.counters.bw_pruned > 0) ++observable_off;
             }
-            if (on && seed % 3 == 0) {
+            if (on && seed % 3 == 0 && (name == "no window" || name == "every window and the depot close over the horizon")) {
                 const E2E fw = drive(d, std::nullopt, tag + " forward");
                 const auto rule = [](int node) -> std::optional<Q> { return frac((node * 37) % 160 - 10, 1 + node % 3); };
                 const E2E e = drive(d, std::nullopt, tag, rule);
@@ -1045,9 +1066,9 @@ void rule_gates() {
         }
     }
     // The power of the block: without drops by the rule, or on the variants without drops by the option, the checks above say nothing.
-    expect(dropped_with_rule >= 10, "rule: split closes dropped backward labels on " + std::to_string(dropped_with_rule) + " instances without windows only");
-    expect(observable_off >= 10, "rule: the pass with the option would drop backward labels on " + std::to_string(observable_off) + " variants with windows only");
-    expect(e2e_records >= 3, "rule: " + std::to_string(e2e_records) + " split records verified only");
+    expect(dropped_with_rule >= 40, "rule: split closes dropped backward labels on " + std::to_string(dropped_with_rule) + " closes without windows only");
+    expect(observable_off >= 40, "rule: the pass with the option would drop backward labels on " + std::to_string(observable_off) + " closes with a window only");
+    expect(e2e_records >= 6, "rule: " + std::to_string(e2e_records) + " split records verified only");
     std::cout << "rule: " << instances << " instances, " << closes << " closes, " << dropped_with_rule << " closes without windows that dropped backward labels, " << observable_off
               << " closes with a window where the option would drop labels, " << e2e_records << " split records verified\n";
 }
