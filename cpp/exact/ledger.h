@@ -16,6 +16,7 @@
 //   bound of Claim 1. The node is removed iff it has no feasible route or L >= U.
 //   With a split time T, the pass is the split pass at T (exact_pricing.h), whose
 //   Delta is the same for every T. Any rational T is accepted.
+//   The split pass runs with Options.backward_bound = backward_bound(), which is 2 on an instance without time windows (Instance::no_windows) and 0 otherwise. The value is a function of the instance alone, fixed by the header of the record, so the search and the replay use the same value without any record field, caller option or environment variable. Delta does not depend on it (exact_pricing.h). At a node without any feasible route, the pass returns no minimum or 0 depending on whether it dropped a label, so a split close recorded with "delta none" by a build that ran the split pass without the bound can replay with Delta 0 on an instance without time windows, and the replay then refuses it.
 // - prune(node) removes the node iff the largest bound stored by an earlier close
 //   is at least the current U. Claim 1 does not depend on U.
 // certified() is Claim 3, true iff no node is open and an incumbent exists.
@@ -140,6 +141,8 @@ public:
     bool is_open(int node) const { return open_.count(node) > 0; }
     const std::vector<Operation> &record() const { return record_; }
     const Instance &instance() const { return instance_; }
+    // Options.backward_bound of every split pass of close: 2 when instance().no_windows, else 0.
+    int backward_bound() const;
     // Forbidden arcs of an open node as the pass reads them, none for an unknown node.
     std::optional<std::vector<std::pair<int, int>>> forbidden(int node) const;
     // Header and record, 1 operation per line, every rational written exactly.
@@ -171,6 +174,7 @@ struct Replay {
     std::size_t operations = 0;
     std::optional<Q> U;
     std::vector<std::vector<int>> incumbent;
+    std::optional<int> backward_bound;  // Ledger::backward_bound() of the replayed ledger, none when the header could not be read
 };
 
 // Builds a new ledger from the header and applies every operation with its stored

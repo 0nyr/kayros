@@ -204,6 +204,32 @@ kayros_ledger_mutant(no_depot_in_route "if (v < 1 || v > n) return o.reason = \"
 kayros_ledger_mutant(replay_no_bound_check "if (r.delta != c.delta || r.bound != c.bound) return" "if (false) return")
 kayros_ledger_mutant(split_ignored "options.split = cert.split;" "")
 kayros_ledger_mutant(replay_no_U_check "if (!ledger.U() || *ledger.U() != op.U) return" "if (!ledger.U()) return")
+# Mutants of the rule of the backward bound (Ledger::backward_bound), caught by the block RULE of the ledger test: the option never set, and always set.
+kayros_ledger_mutant(backward_bound_ignored "options.backward_bound = backward_bound();" "")
+kayros_ledger_mutant(backward_bound_always "return instance_.no_windows ? 2 : 0;" "return 2;")
+
+# Mutants of the predicate Instance::no_windows in exact_pricing.cpp, linked with the unmutated ledger and caught by the same block. The test of the pass cannot catch them, since the pass reads the predicate only through the option that the ledger sets.
+function(kayros_ledger_pass_mutant name from to)
+    string(FIND "${KAYROS_EXACT_SOURCE}" "${from}" first)
+    string(FIND "${KAYROS_EXACT_SOURCE}" "${from}" last REVERSE)
+    if(first EQUAL -1 OR NOT first EQUAL last)
+        message(FATAL_ERROR "ledger pass mutant ${name}: the text to replace must occur exactly once in exact_pricing.cpp")
+    endif()
+    string(REPLACE "${from}" "${to}" mutated "${KAYROS_EXACT_SOURCE}")
+    set(source ${CMAKE_CURRENT_BINARY_DIR}/ledger_pass_mutant_${name}.cpp)
+    file(WRITE ${source} "${mutated}")
+    kayros_exact_library(kayros_ledger_mutant_${name} ${source} ${KAYROS_EXACT_DIR}/curves.cpp ${KAYROS_EXACT_DIR}/ledger.cpp)
+    add_executable(kayros_ledger_verify_mutant_${name} EXCLUDE_FROM_ALL ${KAYROS_EXACT_DIR}/ledger_verify.cpp)
+    target_link_libraries(kayros_ledger_verify_mutant_${name} PRIVATE kayros_ledger_mutant_${name})
+    kayros_ledger_test(kayros_ledger_mutant_test_${name} kayros_ledger_mutant_${name} kayros_ledger_verify_mutant_${name}
+        KAYROS_LEDGER_MUTANT_TEST)
+    set(KAYROS_EXACT_TEST_RUNS ${KAYROS_EXACT_TEST_RUNS} COMMAND kayros_ledger_mutant_test_${name} PARENT_SCOPE)
+    set(KAYROS_LEDGER_MUTANTS ${KAYROS_LEDGER_MUTANTS} ${name} PARENT_SCOPE)
+endfunction()
+kayros_ledger_pass_mutant(no_windows_customers "if (has_win[v]) no_windows = false;" "{}")
+kayros_ledger_pass_mutant(no_windows_first_customer "if (has_win[v]) no_windows = false;" "if (has_win[v] && v == 1) no_windows = false;")
+kayros_ledger_pass_mutant(no_windows_close "no_windows = !close && " "no_windows = ")
+kayros_ledger_pass_mutant(no_windows_departure "low <= domain.start() && high >= hend;" "true;")
 
 add_custom_target(kayros_exact_tests ${KAYROS_EXACT_TEST_RUNS}
     COMMENT "Running the gates of the exact pricing pass, the tests of the ledger and the mutation checks"

@@ -591,6 +591,8 @@ std::string solve_exact_json(const std::string& payload, const SolveParams& para
             L["U"] = ledger->U() ? nlohmann::json(ledger->U()->get_str()) : nlohmann::json(nullptr);
             L["U_binary64"] = ledger->U() ? nlohmann::json(nearest_binary64(*ledger->U())) : nlohmann::json(nullptr);
             L["incumbent"] = ledger->incumbent();
+            // Options.backward_bound of every split pass of the ledger, a function of the instance (ledger.h).
+            L["backward_bound"] = ledger->backward_bound();
             std::ostringstream rec;
             ledger->write(rec);
             L["record"] = rec.str();

@@ -14,6 +14,7 @@
 // REC  exact text forms, record round trip through the verifier program, and
 //      tampered records that the verifier must refuse.
 // SPL  E2E runs whose closes use the split pass at a split time that varies by node. They certify the same U, their records carry the split times and pass the verifier, a record with the split time of a close changed to another value or removed still passes (any split time gives the same Delta), and a record with a changed Delta or L, or a malformed split time, is refused.
+// RULE the backward bound of the split pass is on exactly on the instances without time windows. Random instances are stripped of every window and of the depot close, with the departure interval set to the horizon, and compared with 3 variants: 1 customer with a window that spans the horizon, a depot close at the horizon end, and a departure lower bound inside the horizon. The ledger must state 2 on the first and 0 on the variants, and its split close must run the pass with that value: its counters of backward labels created and dropped must equal those of the pass called with the option at that value, at the same split time and multipliers, and Delta and L must equal those of a forward close. The block counts the variants on which the pass with the option at 2 drops backward labels, so that the value 0 is observable there. Split E2E runs on the instances without windows certify the U of the brute force, and the verifier certifies their records and states the value.
 //
 // The brute force uses only the header (td::Arc, td::Customer, td::route_timing),
 // and the routes of a node are selected by a predicate on the route written from
@@ -967,6 +968,90 @@ void split_record_gates() {
               << pass_checks << " closes checked for the pass they ran\n";
 }
 
+void rule_gates() {
+    long long instances = 0, closes = 0, dropped_with_rule = 0, observable_off = 0, e2e_records = 0;
+    for (int seed = 1; seed <= 24; ++seed) {
+        Rng r{static_cast<std::uint64_t>(seed) * 2654435761ULL + 977};
+        const int n = 4 + seed % 4;
+        ex::InstanceData base = random_instance(r, n, seed % 3 != 0, seed % 2 == 0);
+        // The ATFs of random_atf span [0, 128].
+        base.lo = 0, base.hi = 128, base.depot_close.reset();
+        for (auto &c : base.customers) c.window.reset();
+        std::vector<std::pair<std::string, ex::InstanceData>> variants{{"no window", base}};
+        variants.push_back({"1 window over the horizon", base});
+        variants.back().second.customers[static_cast<std::size_t>(seed % n)].window = std::make_pair(0.0, 128.0);
+        variants.push_back({"depot close at the horizon end", base});
+        variants.back().second.depot_close = 128.0;
+        variants.push_back({"departure after the horizon start", base});
+        variants.back().second.lo = 1;
+        ++instances;
+        for (const auto &[name, d] : variants) {
+            const bool on = name == "no window";
+            const std::string tag = "rule seed " + std::to_string(seed) + " " + name;
+            const Brute b = brute_force(d);
+            const auto worst = partition(b, b.routes, n, false);
+            {
+                const ex::Ledger L(d, std::nullopt);
+                expect(L.instance().no_windows == on, tag + " Instance::no_windows");
+                expect(L.backward_bound() == (on ? 2 : 0), tag + " stated backward_bound " + std::to_string(L.backward_bound()));
+            }
+            if (!worst) continue;
+            // Cost-sharing multipliers of the root (no negative route), then the same doubled (negative routes).
+            std::vector<Q> share(n + 1, Q(0));
+            std::vector<bool> covered(n + 1, false);
+            for (const auto &[route, cost] : b.routes)
+                for (int v : route) {
+                    const Q x = canon(cost / static_cast<long>(route.size()));
+                    if (!covered[v] || x < share[v]) share[v] = x;
+                    covered[v] = true;
+                }
+            for (int scale = 1; scale <= 2; ++scale) {
+                std::vector<Q> pi(n + 1, Q(0));
+                for (int v = 1; v <= n; ++v) pi[v] = canon(share[v] * scale);
+                const Q T = frac(64 + 3 * seed, 1 + seed % 3);
+                ex::Ledger Ls(d, std::nullopt), Lf(d, std::nullopt);
+                if (!Ls.offer(worst->second).accepted || !Lf.offer(worst->second).accepted) {
+                    expect(false, tag + " offer refused");
+                    continue;
+                }
+                const ex::CloseOutcome spl = Ls.close(0, {}, pi, {}, {}, T), fwd = Lf.close(0, {}, pi, {});
+                ++closes;
+                expect(spl.delta == fwd.delta && spl.bound == fwd.bound && spl.removed == fwd.removed, tag + " split close gave another Delta, L or verdict than the forward close");
+                ex::Options o;
+                o.split = T;
+                o.backward_bound = 2;
+                const ex::Result with = ex::price(Ls.instance(), ex::Duals{pi, {}, {}, {}}, o);
+                o.backward_bound = 0;
+                const ex::Result without = ex::price(Ls.instance(), ex::Duals{pi, {}, {}, {}}, o);
+                const ex::Result &expected = on ? with : without;
+                expect(spl.counters.bw_created == expected.counters.bw_created && spl.counters.bw_pruned == expected.counters.bw_pruned,
+                       tag + " the split close did not run the pass with backward_bound " + std::to_string(on ? 2 : 0) + " (created " + std::to_string(spl.counters.bw_created) + ", dropped " +
+                           std::to_string(spl.counters.bw_pruned) + ", expected " + std::to_string(expected.counters.bw_created) + ", " + std::to_string(expected.counters.bw_pruned) + ")");
+                if (on && spl.counters.bw_pruned > 0) ++dropped_with_rule;
+                if (!on && with.counters.bw_pruned > 0) ++observable_off;
+            }
+            if (on && seed % 3 == 0) {
+                const E2E fw = drive(d, std::nullopt, tag + " forward");
+                const auto rule = [](int node) -> std::optional<Q> { return frac((node * 37) % 160 - 10, 1 + node % 3); };
+                const E2E e = drive(d, std::nullopt, tag, rule);
+                expect(e.certified == fw.certified && (!e.certified || e.U == fw.U), tag + " split closes certified another U than forward closes");
+                if (e.certified) {
+                    std::string out;
+                    expect(run_verifier(e.record, "rule", &out) == 0 && out.rfind("certified U=" + e.U.get_str() + " ", 0) == 0, tag + " verifier refused the record: " + out);
+                    expect(out.find("\nbackward_bound=2\n") != std::string::npos, tag + " verifier did not state backward_bound=2: " + out);
+                    ++e2e_records;
+                }
+            }
+        }
+    }
+    // The power of the block: without drops by the rule, or on the variants without drops by the option, the checks above say nothing.
+    expect(dropped_with_rule >= 10, "rule: split closes dropped backward labels on " + std::to_string(dropped_with_rule) + " instances without windows only");
+    expect(observable_off >= 10, "rule: the pass with the option would drop backward labels on " + std::to_string(observable_off) + " variants with windows only");
+    expect(e2e_records >= 3, "rule: " + std::to_string(e2e_records) + " split records verified only");
+    std::cout << "rule: " << instances << " instances, " << closes << " closes, " << dropped_with_rule << " closes without windows that dropped backward labels, " << observable_off
+              << " closes with a window where the option would drop labels, " << e2e_records << " split records verified\n";
+}
+
 }  // namespace
 
 int main() {
@@ -976,7 +1061,8 @@ int main() {
         {"record", [&] { record_gates(prune_record, cut_record); }},
         {"bound", bound_gates},
         {"e2e", e2e_gates},
-        {"split", split_record_gates}};
+        {"split", split_record_gates},
+        {"rule", rule_gates}};
     for (const auto &[name, f] : groups) {
         try {
             f();

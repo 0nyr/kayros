@@ -138,6 +138,8 @@ void Ledger::remove(int node, const Certificate &c) {
 
 bool Ledger::reaches(const Q &L) const { return L >= *U_; }
 
+int Ledger::backward_bound() const { return instance_.no_windows ? 2 : 0; }
+
 // Claim 1 with the Delta of Claim 9. The checks below make every input valid for
 // price, which therefore does not throw on them.
 CloseOutcome Ledger::close(int node, const std::vector<std::array<int, 3>> &cuts, const std::vector<Q> &pi,
@@ -169,6 +171,7 @@ CloseOutcome Ledger::close(int node, const std::vector<std::array<int, 3>> &cuts
     options.time_limit = limits.time_limit;
     options.memory_limit = limits.memory_limit;
     options.split = cert.split;
+    options.backward_bound = backward_bound();
     Result res = price(instance_, duals, options);
     c.negative_count = res.negative_count;
     c.negatives = std::move(res.negatives);
@@ -495,6 +498,7 @@ Replay replay(std::istream &in) {
             t.expect("operations"), t.end();
         }
         Ledger ledger(d, fleet);
+        out.backward_bound = ledger.backward_bound();
         std::string line;
         while (std::getline(in, line)) {
             ++out.operations;

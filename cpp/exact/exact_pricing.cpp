@@ -66,6 +66,10 @@ Instance::Instance(long long capacity, double lo, double hi, std::optional<doubl
     low = std::max(td::exact(lo), domain.start());
     high = std::min(td::exact(hi), domain.end());
     if (depot_close) close = td::exact(*depot_close);
+    // The instance has no time window when the inputs give no depot close and no customer window, and the departure bounds do not cut the horizon of the ATFs. A window that spans the horizon still counts as a window.
+    no_windows = !close && low <= domain.start() && high >= hend;
+    for (int v = 1; v <= n; ++v)
+        if (has_win[v]) no_windows = false;
     // d(v, w) = shortest path with weights m(i, j) + s_j through customers only, minus s_w.
     // A lower bound of (arrival at w) - (ready time at v) along any path: travel >= m, waiting >= 0.
     std::vector<Q> D(N * N);
