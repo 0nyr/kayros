@@ -26,12 +26,29 @@ from mamut_routing_lib.td import InstanceATFs, LoadedTDInstance, load_td_instanc
 # Rifki2020 = genuine value-jump ATFs (exercises the bug); the others are the
 # jump-free control that must stay sound.
 STEPWISE_POOL = [("Rifki2020", "n=10"), ("Rifki2020", "n=20")]
-JUMPFREE_POOL = [("Dabia2013", "n=25"), ("Solomon1987", "n=25")]
+JUMPFREE_POOL = [("Dabia2013", "n=25")]
+# This legacy TD source is available in some local trees. The pinned MAMUT
+# umbrella does not publish it, and the required CI data checkout omits it.
+OPTIONAL_JUMPFREE_POOL = [("Solomon1987", "n=25")]
 
 
 def instances_in(root: Path, family: str, size: str, problem: str = "TDVRPTW") -> list[Path]:
     d = Path(root) / family / problem / size  # family-first layout (library 0.13)
     return sorted(d.glob("*.vrp.json")) if d.is_dir() else []
+
+
+def fuzz_sources(root: Path, require_all: bool):
+    """Report source availability independently of the random choice of a stratum."""
+    paths = {(family, size): instances_in(root, family, size)
+             for family, size in STEPWISE_POOL + JUMPFREE_POOL + OPTIONAL_JUMPFREE_POOL}
+    missing = [key for key in STEPWISE_POOL + JUMPFREE_POOL if not paths[key]]
+    if require_all and missing:
+        raise ValueError(f"Missing required TDVRPTW fuzz sources {missing} under {root}")
+
+    def populated(pool):
+        return [(family, size, paths[family, size]) for family, size in pool if paths[family, size]]
+
+    return populated(STEPWISE_POOL), populated(JUMPFREE_POOL + OPTIONAL_JUMPFREE_POOL)
 
 
 def subsample(loaded: LoadedTDInstance, keep_customers: list[int], name: str) -> LoadedTDInstance:
@@ -77,7 +94,7 @@ def subsample(loaded: LoadedTDInstance, keep_customers: list[int], name: str) ->
 
 
 def random_case(rng: random.Random, root: Path, *, stepwise_prob: float = 0.7,
-                full_prob: float = 0.3):
+                full_prob: float = 0.3, sources=None):
     """A random instance: subsampled (k<=8) or, with ``full_prob``, the FULL
     source instance. Returns (family, size, name, LoadedTDInstance).
 
@@ -86,12 +103,11 @@ def random_case(rng: random.Random, root: Path, *, stepwise_prob: float = 0.7,
     while full n=10 instances misclosed): a fuzz round without full instances
     under-tests the labeling.
     """
-    pool = STEPWISE_POOL if rng.random() < stepwise_prob else JUMPFREE_POOL
-    sources = [(family, size, paths) for family, size in pool
-               if (paths := instances_in(root, family, size))]
-    if not sources:
-        raise ValueError(f"No TDVRPTW fuzz sources from {pool} under {root}")
-    family, size, paths = rng.choice(sources)
+    stepwise, jumpfree = sources if sources is not None else fuzz_sources(root, require_all=False)
+    pool = stepwise if rng.random() < stepwise_prob else jumpfree
+    if not pool:
+        raise ValueError(f"The selected TDVRPTW fuzz stratum is empty under {root}")
+    family, size, paths = rng.choice(pool)
     src = rng.choice(paths)
     loaded = load_td_instance(src)
     n = loaded.instance.num_customers

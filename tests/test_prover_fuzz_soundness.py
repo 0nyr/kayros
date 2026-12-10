@@ -20,7 +20,7 @@ import random
 import pytest
 
 from conftest import benchmarks_root, instance_path, require_benchmarks
-from td_fuzz import claims, random_case, run_exact, run_ils, soundness, subsample
+from td_fuzz import OPTIONAL_JUMPFREE_POOL, claims, fuzz_sources, random_case, run_exact, run_ils, soundness, subsample
 
 # Random cases per seed of test_fuzz_batch when KAYROS_FUZZ_CASES does not ask for more.
 DEFAULT_CASES = 2
@@ -83,13 +83,17 @@ def test_fuzz_batch(seed0):
     """Random subsampled instances must all be sound: S1 and S2 on the search, C1 and C2 on the claim of solve_exact."""
     require_benchmarks()
     root = benchmarks_root()
+    sources = fuzz_sources(root, require_all=os.environ.get("KAYROS_REQUIRE_BENCHMARKS") == "1")
+    available = {(family, size): len(paths) for pool in sources for family, size, paths in pool}
+    print(f"fuzz sources: {available}; absent optional sources: "
+          f"{[key for key in OPTIONAL_JUMPFREE_POOL if key not in available]}")
     rng = random.Random(seed0)
     n_cases = max(DEFAULT_CASES, int(os.environ.get("KAYROS_FUZZ_CASES", "0")))
     unsound = []
     unclaimed = []
     generated, solved, cold_certified, warm_certified, certified_pairs = (Counter() for _ in range(5))
     for c in range(n_cases):
-        family, size, name, inst = random_case(rng, root)
+        family, size, name, inst = random_case(rng, root, sources=sources)
         generated[family] += 1
         r = soundness(inst, seed=seed0 + c, tl_ils=5.0, tl_exact=30.0)
         tag = "OK " if r["sound"] else "*** UNSOUND"
