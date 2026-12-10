@@ -13,6 +13,7 @@ Run a larger sweep with:
 """
 from __future__ import annotations
 
+from collections import Counter
 import os
 import random
 
@@ -86,11 +87,10 @@ def test_fuzz_batch(seed0):
     n_cases = max(DEFAULT_CASES, int(os.environ.get("KAYROS_FUZZ_CASES", "0")))
     unsound = []
     unclaimed = []
+    generated, solved, cold_certified, warm_certified, certified_pairs = (Counter() for _ in range(5))
     for c in range(n_cases):
-        case = random_case(rng, root)
-        if case is None:
-            continue
-        family, size, name, inst = case
+        family, size, name, inst = random_case(rng, root)
+        generated[family] += 1
         r = soundness(inst, seed=seed0 + c, tl_ils=5.0, tl_exact=30.0)
         tag = "OK " if r["sound"] else "*** UNSOUND"
         fmt = lambda v: f"{v:8.1f}" if v is not None else "    None"
@@ -103,7 +103,17 @@ def test_fuzz_batch(seed0):
         e = claims(inst, r["ils_exact_cost"], r["ils_routes"], tl_exact=30.0)
         print(f"[{seed0}:{c:02d}] solve_exact cold={e['cold_status']}:{e['cold_reason']} warm={e['warm_status']}:{e['warm_reason']} "
               f"{'OK ' if e['sound'] else '*** UNSOUND CLAIM'}")
+        solved[family] += 1
+        cold_certified[family] += e["cold_status"] == "optimal"
+        warm_certified[family] += e["warm_status"] == "optimal"
+        certified_pairs[family] += e["cold_status"] == e["warm_status"] == "optimal"
         if not e["sound"]:
             unclaimed.append((name, str(r["ils_exact_cost"]), str(e["cold_value"]), str(e["warm_value"])))
+    for family, count in sorted(generated.items()):
+        print(f"fuzz seed={seed0} family={family} generated={count} solved={solved[family]} "
+              f"cold_certified={cold_certified[family]} warm_certified={warm_certified[family]} "
+              f"certified_pairs={certified_pairs[family]}")
+    assert sum(generated.values()) == n_cases and solved == generated
+    assert sum(certified_pairs.values()) > 0, f"seed {seed0} exercised no cold/warm certified comparison"
     assert not unsound, f"unsound instances: {unsound}"
     assert not unclaimed, f"unsound claims of solve_exact: {unclaimed}"

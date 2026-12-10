@@ -87,10 +87,11 @@ def random_case(rng: random.Random, root: Path, *, stepwise_prob: float = 0.7,
     under-tests the labeling.
     """
     pool = STEPWISE_POOL if rng.random() < stepwise_prob else JUMPFREE_POOL
-    family, size = rng.choice(pool)
-    paths = instances_in(root, family, size)
-    if not paths:
-        return None
+    sources = [(family, size, paths) for family, size in pool
+               if (paths := instances_in(root, family, size))]
+    if not sources:
+        raise ValueError(f"No TDVRPTW fuzz sources from {pool} under {root}")
+    family, size, paths = rng.choice(sources)
     src = rng.choice(paths)
     loaded = load_td_instance(src)
     n = loaded.instance.num_customers
