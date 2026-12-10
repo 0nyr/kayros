@@ -183,6 +183,9 @@ void test_shallow_affine_image_restriction()
             && down.Value(512) == mid, "a shallow falling piece clips at its inverse ordinate");
     require(LinearFunction({0, low}, {1024, low}).PreValue(low) == 1024,
             "a genuine plateau keeps its latest preimage");
+    const PWLFunction function({rising});
+    require(function.PreValue(std::nextafter(low, 0.0)) == 1024,
+            "a lookup within epsilon outside the image keeps its historical fallback");
 }
 
 void test_inverse_refuses_what_it_cannot_invert()
