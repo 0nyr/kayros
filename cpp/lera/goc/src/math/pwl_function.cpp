@@ -1113,18 +1113,26 @@ PWLFunction Max(const PWLFunction& f_orig, const PWLFunction& g_orig)
                 continue;
             }
             double l = pf.domain.left;
-            double r = min(pf.domain.right, pg.domain.right);
-            if (narrow) r = first_envelope_end(pf, pg, l, r);
+            const double end = min(pf.domain.right, pg.domain.right);
+            double r = end;
+            if (narrow) r = first_envelope_end(pf, pg, l, end);
             else
             {
-                double inter = pf.Intersection(pg);
-                if (epsilon_bigger(inter, l) && epsilon_smaller(inter, r)) r = inter;
+                const double inter = pf.Intersection(pg);
+                // Keep the historical calculation for crossings well inside
+                // the overlap. A strict sign change can also occur within
+                // EPS of either end of a much wider piece.
+                if (epsilon_bigger(inter, l) && epsilon_smaller(inter, end)) r = inter;
+                else r = first_envelope_end(pf, pg, l, end);
             }
             h.AddPiece(LinearFunction(Point2D(l, max(pf.Value(l), pg.Value(l))), Point2D(r, max(pf.Value(r), pg.Value(r)))));
             trim_left(pf, r);
             trim_left(pg, r);
-            if (finished(r, pf.domain.right)) ++i;
-            if (finished(r, pg.domain.right)) ++j;
+            if (r == end)
+            {
+                if (finished(r, pf.domain.right)) ++i;
+                if (finished(r, pg.domain.right)) ++j;
+            }
         }
     }
     for (; i < f.PieceCount(); ++i) h.AddPiece(f.Piece(i));

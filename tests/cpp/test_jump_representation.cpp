@@ -103,6 +103,18 @@ void test_positive_width_before_inversion()
             require(close_to(lower.Value(t), std::min(3.0, arr.Value(t))),
                     "the lower envelope also preserves the interior switch");
         }
+        const double wider = 0x1p-19;
+        const PWLFunction wider_arr({0, 1, 1+wider, 3}, {1, 2, 4+wider, 5});
+        require(close_to(Max(wider_arr, 3).Value(1+wider/2), 3+wider/2),
+                "a segment wider than EPS can switch within EPS of both ends");
+        const PWLFunction ramp({0, 2}, {1, 1 + 2*0x1p20});
+        const auto near_start = Max(ramp, 1.5);
+        require(near_start.Value(0x1p-22) == 1.5 && near_start.Value(0x1p-20) == 2,
+                "a switch near the endpoint of a wide interval preserves both branches");
+        const auto near_end = Min(ramp, 1 + 2*0x1p20 - 0.5);
+        require(near_end.Value(2 - 0x1p-22) == 1 + 2*0x1p20 - 0.5,
+                "a switch near the right endpoint retains the final branch");
+
         const auto plateau = PWLFunction::ConstantFunction(mid, {0, 2});
         require(arr.Compose(plateau).Value(1) == 3 + d/2,
                 "a constant inner function selects the covering affine piece");
