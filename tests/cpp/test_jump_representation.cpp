@@ -93,6 +93,20 @@ void test_positive_width_before_inversion()
         require(close_to(arr.Inverse().Value(4 + 8*d), (29 + 8*d)/15),
                 "arrival inverse on the shallow segment agrees with interpolation");
 
+        const auto upper = Max(3.0, arr);
+        const auto lower = Min(3.0, arr);
+        // The crossing is less than EPS from both ends of this piece.
+        for (double t : {1+d/4, mid, 1+3*d/4})
+        {
+            require(close_to(upper.Value(t), std::max(3.0, arr.Value(t))),
+                    "a waiting threshold switches inside the narrow arrival piece");
+            require(close_to(lower.Value(t), std::min(3.0, arr.Value(t))),
+                    "the lower envelope also preserves the interior switch");
+        }
+        const auto plateau = PWLFunction::ConstantFunction(mid, {0, 2});
+        require(arr.Compose(plateau).Value(1) == 3 + d/2,
+                "a constant inner function selects the covering affine piece");
+
         const double left = 1 - d;
         const PWLFunction tail({0, left, 1}, {1, 2 - left, 3});
         const auto id = PWLFunction::IdentityFunction(tail.Domain());

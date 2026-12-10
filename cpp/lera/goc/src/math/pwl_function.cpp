@@ -380,31 +380,20 @@ PWLFunction PWLFunction::Compose(const PWLFunction& g) const
         {
             double y = min(img(g[j]));
 
-            // Find (unique) piece f[i] with img(g[j]) \subseteq dom(f[i]) if exists.
-            while (i < f.PieceCount()-1 && epsilon_smaller(max(dom(f[i])), y)) ++i;
-            while (i > 0 && epsilon_bigger(min(dom(f[i])), y)) --i;
-
-            // If a VERTICAL of f sits exactly at y, the first covering
-            // piece (the one ENDING at y) carries a one-sided limit, not the
-            // pointwise value: a jump attains only its intercept and a
-            // choice vertical is set-valued with min semantics (21/n). Scan
-            // every piece at y and prefer the vertical's contribution. Only
-            // verticals divert from the legacy first-piece evaluation, so
-            // jump-free functions keep bit-identical arithmetic.
-            bool vertical_at_y = false;
-            double y_val = 0.0;
-            for (int k = max(0, i); k < f.PieceCount() && epsilon_smaller_equal(min(dom(f[k])), y); ++k)
+            double y_val;
+            if (!f.TryValue(y, &y_val)) continue;
+            // A plateau can choose any attained departure at a CHOICE
+            // vertical. Ordinary neighbours and nearby jumps cannot compete.
+            bool found_vertical = false;
+            for (const LinearFunction& p : f.Pieces())
             {
-                if (!f[k].is_vertical() || !dom(f[k]).Includes(y)) continue;
-                double v = f[k].is_choice_vertical() ? min(f[k].image) : f[k].intercept;
-                if (!vertical_at_y || v < y_val) y_val = v;
-                vertical_at_y = true;
+                if (p.domain.left > y) break;
+                if (p.domain.left != y || !p.is_vertical()) continue;
+                const double v = p.is_choice_vertical() ? p.image.left : p.intercept;
+                if (!found_vertical || v < y_val) y_val = v;
+                found_vertical = true;
             }
-            if (vertical_at_y)
-                fog.AddPiece(LinearFunction({min(dom(g[j])), y_val}, {max(dom(g[j])), y_val}));
-            // If found f[i] such that dom(f[i]) \cap img(g[j]) \neq \emptyset, add the piece to fog.
-            else if (i >= 0 && i < f.PieceCount() && dom(f[i]).Includes(y))
-                fog.AddPiece(LinearFunction({min(dom(g[j])), f[i](y)}, {max(dom(g[j])), f[i](y)}));
+            fog.AddPiece(LinearFunction({min(dom(g[j])), y_val}, {max(dom(g[j])), y_val}));
         }
         // If g[j] is increasing.
         else if (epsilon_bigger(g[j].slope, 0.0))
@@ -1028,19 +1017,44 @@ void trim_left(LinearFunction& p, double x)
     if (p.slope >= 0) p.image.left = y;
     else p.image.right = y;
 }
+
+bool has_narrow_piece(const PWLFunction& f)
+{
+    return std::any_of(f.Pieces().begin(), f.Pieces().end(), [](const LinearFunction& p) {
+        return p.domain.left < p.domain.right && p.domain.right - p.domain.left <= EPS;
+    });
+}
+
+// A sign change of f-g gives the switch inside the overlapping interval.
+// Interpolate its endpoint differences so a large global intercept never
+// enters the crossing calculation.
+double first_envelope_end(const LinearFunction& f, const LinearFunction& g, double left, double right)
+{
+    const long double a = static_cast<long double>(f.Value(left)) - g.Value(left);
+    const long double b = static_cast<long double>(f.Value(right)) - g.Value(right);
+    if ((a < 0 && b > 0) || (a > 0 && b < 0))
+    {
+        const double x = static_cast<double>(left + (a / (a - b)) * (static_cast<long double>(right) - left));
+        if (left < x && x < right) return x;
+    }
+    return right;
+}
 }
 
 PWLFunction Max(const PWLFunction& f_orig, const PWLFunction& g_orig)
 {
     PWLFunction f = f_orig, g = g_orig;
     PWLFunction h;
+    const bool narrow = has_narrow_piece(f) || has_narrow_piece(g);
+    auto before = [narrow](double a, double b) { return narrow ? a < b : epsilon_smaller(a, b); };
+    auto finished = [narrow](double x, double end) { return narrow ? x == end : epsilon_equal(x, end); };
     int i = 0, j = 0;
     while (i < f.PieceCount() && j < g.PieceCount())
     {
         auto& pf = (LinearFunction&)f.Piece(i);
         auto& pg = (LinearFunction&)g.Piece(j);
         // If pf has a part before pg.
-        if (epsilon_smaller(pf.domain.left, pg.domain.left))
+        if (before(pf.domain.left, pg.domain.left))
         {
             // A vertical with no counterpart passes through verbatim (the
             // two-point reconstruction below collapses it to its attained value
@@ -1049,17 +1063,17 @@ PWLFunction Max(const PWLFunction& f_orig, const PWLFunction& g_orig)
             double l = pf.domain.left, r = min(pf.domain.right, pg.domain.left);
             h.AddPiece(LinearFunction(Point2D(l, pf.Value(l)), Point2D(r, pf.Value(r))));
             trim_left(pf, r);
-            if (epsilon_equal(r, pf.domain.right)) ++i;
+            if (finished(r, pf.domain.right)) ++i;
         }
-        else if (epsilon_smaller(pg.domain.left, pf.domain.left))
+        else if (before(pg.domain.left, pf.domain.left))
         {
             if (pg.is_vertical()) { h.AddPiece(pg); ++j; continue; }
             double l = pg.domain.left, r = min(pg.domain.right, pf.domain.left);
             h.AddPiece(LinearFunction(Point2D(l, pg.Value(l)), Point2D(r, pg.Value(r))));
             trim_left(pg, r);
-            if (epsilon_equal(r, pg.domain.right)) ++j;
+            if (finished(r, pg.domain.right)) ++j;
         }
-        else if (epsilon_equal(pf.domain.left, pg.domain.left))
+        else
         {
             // Verticals meeting the other function at their
             // abscissa. The pointwise max of a span [lo, hi] against a value v
@@ -1098,15 +1112,19 @@ PWLFunction Max(const PWLFunction& f_orig, const PWLFunction& g_orig)
                 if (pg.is_vertical()) ++j; else { trim_left(pg, x0); }
                 continue;
             }
-            double inter = pf.Intersection(pg);
             double l = pf.domain.left;
             double r = min(pf.domain.right, pg.domain.right);
-            if (epsilon_bigger(inter, l) && epsilon_smaller(inter, r)) r = inter;
+            if (narrow) r = first_envelope_end(pf, pg, l, r);
+            else
+            {
+                double inter = pf.Intersection(pg);
+                if (epsilon_bigger(inter, l) && epsilon_smaller(inter, r)) r = inter;
+            }
             h.AddPiece(LinearFunction(Point2D(l, max(pf.Value(l), pg.Value(l))), Point2D(r, max(pf.Value(r), pg.Value(r)))));
             trim_left(pf, r);
             trim_left(pg, r);
-            if (epsilon_equal(r, pf.domain.right)) ++i;
-            if (epsilon_equal(r, pg.domain.right)) ++j;
+            if (finished(r, pf.domain.right)) ++i;
+            if (finished(r, pg.domain.right)) ++j;
         }
     }
     for (; i < f.PieceCount(); ++i) h.AddPiece(f.Piece(i));
