@@ -63,6 +63,35 @@ void test_inverse_of_a_bare_upward_jump()
 	}
 }
 
+void test_positive_width_before_inversion()
+{
+    const double d = 0x1p-21;
+    const vector<double> x = {0, 1, 1 + d, 3, 8};
+    const vector<double> y = {1, 2, 4 + d, 4 + 16*d, 9};
+    nlohmann::json travel = nlohmann::json::array();
+    for (size_t i = 1; i < x.size(); ++i)
+        travel.push_back({{x[i-1], y[i-1] - x[i-1]}, {x[i], y[i] - x[i]}});
+
+    for (bool with_steps : {false, true})
+    {
+        StepExactArithmeticScope arithmetic(with_steps);
+        const auto tau = travel.get<PWLFunction>();
+        const auto arr = tau + PWLFunction::IdentityFunction(tau.Domain());
+        require(arr.PieceCount() == 4, "arrival retains all four affine pieces");
+        const auto& narrow = arr.Piece(1);
+        require(!narrow.is_vertical() && narrow.domain.left == 1 && narrow.domain.right == 1 + d,
+                "distinct binary64 abscissas delimit a positive-width arrival piece");
+        require(close_to(arr.Inverse().Value(4 + 8*d), (29 + 8*d)/15),
+                "arrival inverse on the shallow segment agrees with interpolation");
+
+        PWLFunction gap;
+        gap.AddPiece(LinearFunction({0, 0}, {1, 1}));
+        gap.AddPiece(LinearFunction({1 + d, 1 + d}, {2, 2}));
+        require(throws_bare_jump([&] { gap.Inverse(); }, 1 + d),
+                "a gap between collinear pieces cannot be bridged during inversion");
+    }
+}
+
 void test_inverse_refuses_what_it_cannot_invert()
 {
 	{
@@ -157,6 +186,7 @@ int main()
                 && ablation_backend_settings()["solver"] == "outer", "the outer solve resumes with all its settings");
     }
 	test_inverse_of_a_bare_upward_jump();
+	test_positive_width_before_inversion();
 	test_inverse_refuses_what_it_cannot_invert();
 	test_json_round_trip_keeps_verticals();
 	test_compose_drops_a_jump_outside_the_outer_domain();

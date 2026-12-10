@@ -20,7 +20,7 @@ namespace goc
 LinearFunction::LinearFunction(const Point2D& p1, const Point2D& p2)
     : domain(p1.x, p2.x), image(min(p1.y, p2.y), max(p1.y, p2.y))
 {
-    if (epsilon_equal(p2.x, p1.x))
+    if (p2.x == p1.x || (p2.x < p1.x && epsilon_equal(p2.x, p1.x)))
     {
         // Zero-width piece: a genuine value jump (vertical) when the
         // endpoints differ, else a single point. A vertical is marked

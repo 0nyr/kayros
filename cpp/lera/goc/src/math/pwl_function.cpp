@@ -114,14 +114,14 @@ void PWLFunction::AddPiece(const LinearFunction& piece)
     // jump and inflating the merged piece's image with the whole jump span.
     if (!pieces_.empty() && !pieces_.back().is_vertical() && !piece.is_vertical())
     {
-        if (epsilon_equal(pieces_.back().domain.right, piece.domain.left))
+        if (pieces_.back().domain.right == piece.domain.left)
         {
             double right_val = pieces_.back().Value(max(dom(pieces_.back())));
             double left_val = piece.Value(min(dom(piece)));
             // Only exactly equal slopes merge. The merged piece takes the
             // line of the incoming one, so a slope tolerance would move the
             // values of the earlier span.
-            is_continuation_of_last_piece = epsilon_equal(left_val, right_val) && (pieces_.back().domain.IsPoint() || pieces_.back().slope == piece.slope);
+            is_continuation_of_last_piece = epsilon_equal(left_val, right_val) && (pieces_.back().domain.left == pieces_.back().domain.right || pieces_.back().slope == piece.slope);
         }
     }
     
@@ -500,7 +500,7 @@ PWLFunction PWLFunction::Inverse() const
                     throw BareJumpError("PWLFunction::Inverse: downward value jump", xl, ys.back(), yl);
             }
         }
-        else if (step_exact_arithmetic() && epsilon_bigger(xl, xs.back()))
+        else if (xl > xs.back())
             throw BareJumpError("PWLFunction::Inverse: domain gap", xl, ys.back(), yl);
         xs.push_back(xr); ys.push_back(yr);
     }
