@@ -308,7 +308,7 @@ def test_a_close_that_throws_ends_the_run_without_claim(instance_path, monkeypat
 @pytest.mark.parametrize("instance_path", RIFKI_BRANCHING, ids=["Rifki-17"])
 def test_first_branch_trace_cannot_stop_a_solve(instance_path, tmp_path):
     """KAYROS_FIRST_BRANCH_TRACE is a diagnostic. When its file cannot be created the solve goes on without a trace, says so in 1 line on the standard error, and returns what it returns without the variable. Each solve runs in its own process, since the trace is claimed once per process."""
-    script = "import sys\nfrom kayros.exact import solve_exact\nresult = solve_exact(sys.argv[1], time_limit=300)\nprint(result.status, result.exact_cost, result.routes)"
+    script = "import sys\nfrom kayros.exact import solve_exact\nresult = solve_exact(sys.argv[1], time_limit=300)\nprint(result.status, result.exact_cost, sorted(result.routes))"
 
     def solve(trace):
         environment = {key: value for key, value in os.environ.items() if key != "KAYROS_FIRST_BRANCH_TRACE"}

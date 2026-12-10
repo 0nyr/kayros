@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cctype>
 #include <array>
 #include <cstdint>
 #include <cstdlib>
@@ -33,6 +34,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -1403,13 +1405,23 @@ void backward_bound_gates(Tally &t) {
     // The seeds, 1 to 240 unless KAYROS_EXACT_BOUND_SEEDS gives "first last".
     int first = 1, last = 240;
     if (const char *e = std::getenv("KAYROS_EXACT_BOUND_SEEDS")) {
-        const std::string v = e;
-        const std::size_t sp = v.find(' ');
-        first = std::atoi(v.c_str());
-        last = sp == std::string::npos ? first : std::atoi(v.c_str() + sp + 1);
+        std::istringstream range(e);
+        if (!(range >> first) || first < 1)
+            throw std::invalid_argument("KAYROS_EXACT_BOUND_SEEDS must contain one or two positive integers");
+        last = first;
+        if (!range.eof() && !std::isspace(static_cast<unsigned char>(range.peek())))
+            throw std::invalid_argument("KAYROS_EXACT_BOUND_SEEDS must separate seeds with whitespace");
+        range >> std::ws;
+        if (!range.eof()) {
+            if (!(range >> last) || last < first)
+                throw std::invalid_argument("KAYROS_EXACT_BOUND_SEEDS requires first <= last");
+            range >> std::ws;
+            if (!range.eof()) throw std::invalid_argument("unexpected text in KAYROS_EXACT_BOUND_SEEDS");
+        }
     }
     BoundTally bt;
-    for (int seed = first; seed <= last; ++seed) {
+    for (long long index = first; index <= last; ++index) {
+        const int seed = static_cast<int>(index);
         Rng r{static_cast<std::uint64_t>(seed) * 7046029254386353131ULL};
         const int n = 5 + seed % 5;  // 5 to 9 customers
         const Data d = bound_instance(r, seed, n);
@@ -1431,7 +1443,8 @@ void backward_bound_gates(Tally &t) {
     BoundTally ct;
     const std::array<Q, 6> rcs{Q(-1), Q(-1, 2), Q(-1, 64), Q(0), Q(1, 2), Q(-3)};
     long long tight = 0;
-    for (int seed = first; seed <= last; ++seed) {
+    for (long long index = first; index <= last; ++index) {
+        const int seed = static_cast<int>(index);
         if (seed % 4 != 0) continue;
         Rng r{static_cast<std::uint64_t>(seed) * 0x9E3779B97F4A7C15ULL + 7};
         const int n = 5 + (seed / 4) % 4;
@@ -1454,6 +1467,13 @@ void backward_bound_gates(Tally &t) {
             bound_setting(t, ct, I, D, ref, Ts, "chain seed " + std::to_string(seed) + " setting " + std::to_string(s), static_cast<int>(s), n);
         }
     }
+    const long long seeds = static_cast<long long>(last) - first + 1;
+    const long long chain_seeds = last / 4 - (first - 1) / 4;
+    if (bt.instances != seeds || bt.settings != 8 * seeds ||
+        ct.instances != chain_seeds || ct.settings != 6 * chain_seeds)
+        t.fail("backward-bound gate did not execute all requested instances and settings");
+    if (first == 1 && last == 240 && (bt.negative_min == 0 || bt.dropped[2] == 0 || tight == 0))
+        t.fail("standard backward-bound campaign did not exercise negatives, drops and tight chain optima");
     print_bound_tally("chain", ct);
     std::cout << "chain: the route of the chain is the minimum on " << tight << " settings\n";
 }
