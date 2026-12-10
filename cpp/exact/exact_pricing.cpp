@@ -497,7 +497,7 @@ struct Pricer {
         return !g.empty();
     }
 
-    // Backward labels M and L at the same customer. Every prefix that completes L to a route of the node completes M to one of reduced cost at most that of the first, when U_M is within U_L, q_M <= q_L, and M(a) + (M.cp + pen - M.p) <= L(a) + (L.p - L.cp) on the domain of L, which the domain of M must contain.
+    // Backward labels M and L at the same customer. Every prefix that completes L to a route of the node completes M to one of reduced cost at most that of the first, when U_M is within U_L, q_M <= q_L, and M(a) + (M.cp + pen - M.p) <= L(a) + (L.cp - L.p) on the domain of L, which the domain of M must contain.
     bool backward_dominates(const Label &M, const Label &L) {
         ++res.counters.dom_tests;
         if (M.q > L.q || (M.U & ~L.U).any()) return false;

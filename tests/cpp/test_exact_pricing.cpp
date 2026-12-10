@@ -823,6 +823,15 @@ void compose_gates(Rng &r, Tally &t, long long &checks) {
 
 // value_dominated against a brute decision: the domain of M contains that of L, and M + c <= L at every test point of the domain of L and at the right limit at every breakpoint of either map but the last. c is drawn at the critical value, just above it and below it.
 void value_dominated_gates(Rng &r, Tally &t, long long &checks) {
+    // The maps agree at every knot. At arrival 3/2 the continuous suffix returns at 2,
+    // while the suffix with the jump at 1 returns at 5/2.
+    const ex::Map continuous{{0, 0, 0}, {1, 1, 1}, {2, 3, 3}};
+    const ex::Map jumping{{0, 0, 0}, {1, 1, 2}, {2, 3, 3}};
+    checks += 2;
+    t.checks += 2;
+    if (!ex::value_dominated(jumping, continuous, 0)) curve_fail(t, "continuous suffix should dominate jumping suffix");
+    if (ex::value_dominated(continuous, jumping, 0)) curve_fail(t, "backward dominance missed a right-limit violation");
+
     for (int s = 0; s < 800; ++s) {
         const Q x0 = rq(r, 0, 5);
         const ex::Map L = random_map(r, x0, rq(r, 0, 10), 6);
