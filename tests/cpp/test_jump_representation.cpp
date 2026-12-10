@@ -171,6 +171,20 @@ void test_positive_width_before_inversion()
     }
 }
 
+void test_shallow_affine_image_restriction()
+{
+    const double low = 2048, mid = low + 0x1p-13, high = low + 0x1p-12;
+    const LinearFunction rising({0, low}, {1024, high}), falling({0, high}, {1024, low});
+    const auto up = rising.RestrictImage({low, mid});
+    const auto down = falling.RestrictImage({low, mid});
+    require(rising.PreValue(mid) == 512 && up.domain.left == 0 && up.domain.right == 512
+            && up.Value(512) == mid, "a shallow rising piece clips at its inverse ordinate");
+    require(falling.PreValue(mid) == 512 && down.domain.left == 512 && down.domain.right == 1024
+            && down.Value(512) == mid, "a shallow falling piece clips at its inverse ordinate");
+    require(LinearFunction({0, low}, {1024, low}).PreValue(low) == 1024,
+            "a genuine plateau keeps its latest preimage");
+}
+
 void test_inverse_refuses_what_it_cannot_invert()
 {
 	{
@@ -266,6 +280,7 @@ int main()
     }
 	test_inverse_of_a_bare_upward_jump();
 	test_positive_width_before_inversion();
+	test_shallow_affine_image_restriction();
 	test_inverse_refuses_what_it_cannot_invert();
 	test_json_round_trip_keeps_verticals();
 	test_compose_drops_a_jump_outside_the_outer_domain();

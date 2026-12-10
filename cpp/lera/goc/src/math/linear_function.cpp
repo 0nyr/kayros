@@ -97,14 +97,14 @@ double LinearFunction::PreValue(double y) const
 {
     if (!image.Includes(y)) fail(STR(y) + " is not in the image " + STR(image));
     if (is_vertical()) return domain.left; // vertical (jump or choice): every y in the image maps to the single x
-    if (needs_endpoint_interpolation(*this))
+    // A small slope over a long domain can span distinct ordinates.
+    if (needs_endpoint_interpolation(*this) || epsilon_equal(slope, 0.0))
     {
         const auto [left, right] = affine_ordinates(*this);
         if (left == right || y == right) return domain.right;
         if (y == left) return domain.left;
         return domain.left + ((y - left) / (right - left)) * (domain.right - domain.left);
     }
-    if (epsilon_equal(slope, 0.0)) return domain.right;
     return (y - intercept) / slope;
 }
 
