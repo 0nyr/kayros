@@ -152,6 +152,7 @@ function(kayros_curves_mutant name from to blocks)
     set(KAYROS_EXACT_TEST_RUNS ${KAYROS_EXACT_TEST_RUNS} kayros_exact_mutant_test_${name} PARENT_SCOPE)
     set(KAYROS_EXACT_MUTANTS ${KAYROS_EXACT_MUTANTS} ${name} PARENT_SCOPE)
 endfunction()
+kayros_curves_mutant(backward_right_limit "if (k + 1 < bp.size() && eval(M, bp[k], true) + c > eval(L, bp[k], true)) return false;" "" curves)
 # The special case of a 1-point outer map that keeps the earliest departure of a plateau, where the latest is needed.
 kayros_curves_mutant(compose_single_point "    MapArc arc(outer);" "    if (outer.size() == 1) {\n        Map r;\n        for (auto &k : inner) if (k.at == outer.front().x) r.push_back({k.x, outer.front().at, outer.front().at});\n        if (r.size() > 1) r.resize(1);\n        return r;\n    }\n    MapArc arc(outer);" curves)
 
