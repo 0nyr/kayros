@@ -135,6 +135,11 @@ void test_positive_width_before_inversion()
                 && shifted.Value(origin + width/2) == 8192 + offset,
                 "a large clock origin cannot erase a representable endpoint offset");
 
+        const double ulp = 0x1p-52, constant = 1.75 + ulp;
+        const LinearFunction flat({1, constant}, {1 + 8*ulp, constant});
+        require(flat.Value(1 + 3*ulp) == constant,
+                "every interior ordinate of a narrow plateau equals its singleton image");
+
         const auto jumped = arrival(true);
         const double right = std::nextafter(10.0, 11.0);
         require(jumped.Value(10) == 110 && jumped.TryValue(right, &value) && value == 115

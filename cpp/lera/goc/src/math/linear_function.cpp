@@ -69,7 +69,7 @@ double LinearFunction::Value(double x) const
         // On a steep, narrow segment the product and intercept can cancel
         // to a value several units away from an input endpoint.
         const auto [left, right] = affine_ordinates(*this);
-        if (x == domain.left) return left;
+        if (left == right || x == domain.left) return left;
         if (x == domain.right) return right;
         const double t = (x - domain.left) / (domain.right - domain.left);
         return (1.0 - t) * left + t * right;
