@@ -127,6 +127,14 @@ void test_positive_width_before_inversion()
                 && steep_arr.Inverse().Value(3) == 1 && steep_arr.Inverse().Value(9) == next,
                 "the adjacent-double arrival and inverse retain both endpoints");
 
+        // A wide-enough segment can have the same cancellation at a larger
+        // clock origin. Its stored ordinates are exactly representable.
+        const double origin = 49152, width = 0x1p-19, offset = 1.0/64;
+        const LinearFunction shifted({origin, offset}, {origin + width, 16384 + offset});
+        require(shifted.Value(origin) == offset && shifted.Value(origin + width) == 16384 + offset
+                && shifted.Value(origin + width/2) == 8192 + offset,
+                "a large clock origin cannot erase a representable endpoint offset");
+
         const auto jumped = arrival(true);
         const double right = std::nextafter(10.0, 11.0);
         require(jumped.Value(10) == 110 && jumped.TryValue(right, &value) && value == 115

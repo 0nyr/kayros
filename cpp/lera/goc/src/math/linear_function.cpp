@@ -6,6 +6,7 @@
 
 #include "goc/math/linear_function.h"
 
+#include <limits>
 #include <vector>
 
 #include "goc/exception/exception_utils.h"
@@ -44,9 +45,13 @@ LinearFunction::LinearFunction(const Point2D& p1, const Point2D& p2)
 
 namespace
 {
-bool narrow_affine(const LinearFunction& f)
+bool needs_endpoint_interpolation(const LinearFunction& f)
 {
-    return f.domain.left < f.domain.right && f.domain.right - f.domain.left <= EPS;
+    // At a large intercept, even one binary64 rounding in slope*x can
+    // exceed the geometric tolerance by orders of magnitude.
+    constexpr double cancellation_scale = EPS / std::numeric_limits<double>::epsilon();
+    return f.domain.left < f.domain.right
+        && (f.domain.right - f.domain.left <= EPS || std::abs(f.intercept) >= cancellation_scale);
 }
 
 std::pair<double, double> affine_ordinates(const LinearFunction& f)
@@ -59,7 +64,7 @@ std::pair<double, double> affine_ordinates(const LinearFunction& f)
 double LinearFunction::Value(double x) const
 {
     if (is_vertical()) return intercept; // vertical (jump or choice): attained/representative value
-    if (narrow_affine(*this))
+    if (needs_endpoint_interpolation(*this))
     {
         // On a steep, narrow segment the product and intercept can cancel
         // to a value several units away from an input endpoint.
@@ -92,7 +97,7 @@ double LinearFunction::PreValue(double y) const
 {
     if (!image.Includes(y)) fail(STR(y) + " is not in the image " + STR(image));
     if (is_vertical()) return domain.left; // vertical (jump or choice): every y in the image maps to the single x
-    if (narrow_affine(*this))
+    if (needs_endpoint_interpolation(*this))
     {
         const auto [left, right] = affine_ordinates(*this);
         if (left == right || y == right) return domain.right;
