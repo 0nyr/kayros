@@ -44,9 +44,9 @@ public:
     // choice vertical that is the duration-optimal representative (the latest
     // departure, goc's historical max{x : f(x) = y} inverse semantics).
     // A plateau (slope 0) and a single point are NOT verticals.
-    bool is_vertical() const { return slope == INFTY || slope == -INFTY; }
-    bool is_jump_vertical() const { return slope == INFTY; }
-    bool is_choice_vertical() const { return slope == -INFTY; }
+    bool is_vertical() const { return domain.left == domain.right && (slope == INFTY || slope == -INFTY); }
+    bool is_jump_vertical() const { return is_vertical() && slope == INFTY; }
+    bool is_choice_vertical() const { return is_vertical() && slope == -INFTY; }
 
     // Returns: a copy of this vertical re-tagged as a CHOICE vertical.
     // Precondition: is_vertical().

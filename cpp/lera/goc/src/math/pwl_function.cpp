@@ -66,7 +66,7 @@ PWLFunction::PWLFunction(const std::vector<LinearFunction>& pieces) : PWLFunctio
 PWLFunction::PWLFunction(
     const vector<double>& breakpoints,
     const vector<double>& values
-) {
+) : PWLFunction() {
     if (breakpoints.empty() || values.empty() || breakpoints.size() != values.size()) {
         throw invalid_argument("Breakpoints and values must be non-empty and of the same size.");
     }
@@ -74,7 +74,7 @@ PWLFunction::PWLFunction(
     #ifndef NDEBUG
     // Check if breakpoints are sorted and unique
     for (size_t i = 1; i < breakpoints.size(); ++i) {
-        if (epsilon_smaller_equal(breakpoints[i], breakpoints[i-1])) {
+        if (breakpoints[i] <= breakpoints[i-1]) {
             throw invalid_argument("Breakpoints must be sorted and unique.");
         }
     }
@@ -198,11 +198,15 @@ int PWLFunction::PieceIncluding(double x) const
         return -1;
     }
     
-    // Look for a piece that include x in their domain.
+    int nearby = -1;
     for (int i = pieces_.size()-1; i >= 0; --i)
-        if (pieces_[i].domain.Includes(x))
-            return i;
-    
+    {
+        const Interval& d = pieces_[i].domain;
+        if (d.left <= x && x <= d.right) return i;
+        if (nearby < 0 && d.Includes(x)) nearby = i;
+    }
+    if (nearby >= 0) return nearby;
+
     // The function is not continuous and x is not in the domain of any piece.
     fail("PWLFunction::Value(" + STR(x) +") failed, because x is not inside the domain of its pieces.");
     return -1;
@@ -227,26 +231,8 @@ double PWLFunction::Value(double x) const
         return -1;
     }
 
-    // Attained-value evaluation: at a jump abscissa the
-    // value is the jump's ATTAINED endpoint, stored in the vertical's intercept.
-    // Checker-loaded forward functions are left-continuous (attained = incoming,
-    // so this matches the checker exactly); reflected functions (flip_time) are
-    // right-continuous with attained = outgoing, which a fixed left-continuous
-    // scan would get wrong. Scan front-to-back: a vertical whose abscissa is x
-    // wins; otherwise the first piece containing x (for continuous functions all
-    // candidates agree modulo the pre-existing slope*x+intercept ulp).
-    {
-        const LinearFunction* first = nullptr;
-        for (int i = 0; i < (int) pieces_.size(); ++i)
-        {
-            const LinearFunction& p = pieces_[i];
-            if (epsilon_bigger(p.domain.left, x)) break;
-            if (!p.domain.Includes(x)) continue;
-            if (p.is_vertical()) return p.intercept; // attained value at the jump
-            if (!first) first = &p;
-        }
-        if (first) return first->Value(x);
-    }
+    double value;
+    if (TryValue(x, &value)) return value;
 
     // The function is not continuous and x is not in the domain of any piece.
     fail("PWLFunction::Value(" + STR(x) +") failed, because x is not inside the domain of its pieces.");
@@ -261,17 +247,26 @@ double PWLFunction::operator()(double x) const
 bool PWLFunction::TryValue(double x, double* value) const
 {
     if (epsilon_bigger(domain_.left, x) || epsilon_smaller(domain_.right, x)) return false;
-    const LinearFunction* first = nullptr;
-    for (int i = 0; i < (int) pieces_.size(); ++i)
+    // A vertical owns the attained value at its abscissa. Try exact
+    // containment first so neither a neighbouring affine piece nor a nearby
+    // jump can claim an interior point. Keep the historical epsilon lookup
+    // for arithmetic residue outside all represented pieces.
+    const LinearFunction* exact = nullptr;
+    const LinearFunction* nearby = nullptr;
+    for (const LinearFunction& p : pieces_)
     {
-        const LinearFunction& p = pieces_[i];
         if (epsilon_bigger(p.domain.left, x)) break;
-        if (!p.domain.Includes(x)) continue;
-        if (p.is_vertical()) { *value = p.intercept; return true; }
-        if (!first) first = &p;
+        if (p.domain.left <= x && x <= p.domain.right)
+        {
+            if (p.is_vertical()) { *value = p.intercept; return true; }
+            if (!exact) exact = &p;
+        }
+        else if (p.domain.Includes(x) && (!nearby || (!nearby->is_vertical() && p.is_vertical())))
+            nearby = &p;
     }
-    if (!first) return false;
-    *value = first->Value(x);
+    const LinearFunction* piece = exact ? exact : nearby;
+    if (!piece) return false;
+    *value = piece->Value(x);
     return true;
 }
 
@@ -283,11 +278,14 @@ double PWLFunction::PreValue(double y) const
         return -1;
     }
     
-    // Look for a piece that include x in their domain.
-    for (int i = (int)pieces_.size()-1; i >= 0; --i)
-        if (pieces_[i].image.Includes(y))
-            return pieces_[i].PreValue(y);
-    
+    const LinearFunction* nearby = nullptr;
+    for (auto it = pieces_.rbegin(); it != pieces_.rend(); ++it)
+    {
+        if (it->image.left <= y && y <= it->image.right) return it->PreValue(y);
+        if (!nearby && it->image.Includes(y)) nearby = &*it;
+    }
+    if (nearby) return nearby->PreValue(y);
+
     // The function is not continuous and x is not in the domain of any piece.
     fail("PWLFunction::PreValue(" + STR(y) +") failed, because y is not inside the domain of its pieces.");
     return -1;
@@ -295,18 +293,21 @@ double PWLFunction::PreValue(double y) const
 
 double PWLFunction::MinValueAt(double x) const
 {
-    double best = INFTY;
+    double best = INFTY, nearby = INFTY;
     for (int i = 0; i < (int) pieces_.size(); ++i)
     {
         const LinearFunction& p = pieces_[i];
         if (epsilon_bigger(p.domain.left, x)) break;
-        if (!p.domain.Includes(x)) continue;
+        const bool contains = p.domain.left <= x && x <= p.domain.right;
+        if (!contains && !p.domain.Includes(x)) continue;
         double v;
         if (p.is_choice_vertical()) v = min(p.image);
         else if (p.is_vertical()) v = p.intercept; // jump: attained only
         else v = p.Value(x);
-        best = std::min(best, v);
+        if (contains) best = std::min(best, v);
+        else nearby = std::min(nearby, v);
     }
+    if (best == INFTY) best = nearby;
     if (best == INFTY)
         fail("PWLFunction::MinValueAt(" + STR(x) + ") failed, no piece covers x.");
     return best;
@@ -473,7 +474,7 @@ PWLFunction PWLFunction::Inverse() const
     {
         double xl = p.domain.left, xr = p.domain.right, yl, yr;
         if (p.is_vertical()) { yl = p.image.left; yr = p.image.right; }
-        else { yl = p.slope * xl + p.intercept; yr = p.slope * xr + p.intercept; }
+        else { yl = p.Value(xl); yr = p.Value(xr); }
         if (xs.empty()) { xs.push_back(xl); ys.push_back(yl); }
         else if (xl == xs.back() && yl != ys.back())
         {
@@ -502,6 +503,8 @@ PWLFunction PWLFunction::Inverse() const
         }
         else if (xl > xs.back())
             throw BareJumpError("PWLFunction::Inverse: domain gap", xl, ys.back(), yl);
+        else if (xl < xs.back())
+            throw BareJumpError("PWLFunction::Inverse: overlapping domains", xl, ys.back(), yl);
         xs.push_back(xr); ys.push_back(yr);
     }
 
@@ -564,7 +567,7 @@ inline std::pair<double, double> piece_values(const LinearFunction& p)
         double other = (attained == p.image.left) ? p.image.right : p.image.left;
         return {attained, other};
     }
-    return {p.slope * p.domain.left + p.intercept, p.slope * p.domain.right + p.intercept};
+    return {p.Value(p.domain.left), p.Value(p.domain.right)};
 }
 } // namespace
 
@@ -614,7 +617,7 @@ PWLFunction PWLFunction::RestrictDomain(const Interval& domain) const
     PWLFunction f;
     for (auto& p: Pieces())
     {
-        if (!domain.Intersects(p.domain)) continue;
+        if (domain.right < p.domain.left || p.domain.right < domain.left) continue;
         f.AddPiece(p.RestrictDomain(domain));
     }
     return f;
@@ -625,7 +628,7 @@ PWLFunction PWLFunction::RestrictImage(const Interval& image) const
     PWLFunction f;
     for (auto& p: Pieces())
     {
-        if (!image.Intersects(p.image)) continue;
+        if (image.right < p.image.left || p.image.right < image.left) continue;
         f.AddPiece(p.RestrictImage(image));
     }
     return f;
@@ -861,8 +864,8 @@ bool hold_back_for_stacked_piece(const PWLFunction& f, int i, const LinearFuncti
 {
     if (i + 1 >= f.PieceCount()) return false;
     const LinearFunction& next = f.Piece(i + 1);
-    if (!epsilon_equal(next.domain.left, current.domain.right)) return false;
-    if (step_exact_arithmetic()) return next.is_vertical() || next.domain.IsPoint();
+    if (next.domain.left != current.domain.right) return false;
+    if (step_exact_arithmetic()) return next.is_vertical() || next.domain.left == next.domain.right;
     return next.is_vertical() && !current.is_vertical();
 }
 }  // namespace
@@ -883,9 +886,9 @@ PWLFunction operator+(const PWLFunction& f, const PWLFunction& g)
     while (i < f.PieceCount() && j < g.PieceCount())
     {
         auto& pf = f.Piece(i), &pg = g.Piece(j);
-        if (pf.domain.Intersects(pg.domain))
+        double left = max(pf.domain.left, pg.domain.left), right = min(pf.domain.right, pg.domain.right);
+        if (left <= right)
         {
-            double left = max(pf.domain.left, pg.domain.left), right = min(pf.domain.right, pg.domain.right);
             if (pf.is_vertical() || pg.is_vertical())
             {
                 // On step-carrying inputs, pair attained endpoints with attained endpoints and limits with limits, so the sum evaluates correctly at a jump. Jump-free inputs use image order.
@@ -921,13 +924,13 @@ PWLFunction operator+(const PWLFunction& f, const PWLFunction& g)
         if (f_scalar_point && pg.is_choice_vertical() && j + 1 < g.PieceCount()
             && g.Piece(j + 1).is_choice_vertical()
             && g.Piece(j + 1).domain.left == pf.domain.left) g_stack_next = true;
-        if (epsilon_equal(pf.domain.right, pg.domain.right))
+        if (pf.domain.right == pg.domain.right)
         {
             if (f_stack_next) { ++i; }
             else if (g_stack_next) { ++j; }
             else { ++i; ++j; }
         }
-        else if (epsilon_smaller(pf.domain.right, pg.domain.right)) { ++i; }
+        else if (pf.domain.right < pg.domain.right) { ++i; }
         else { ++j; }
     }
     return h;
@@ -945,9 +948,9 @@ PWLFunction operator*(const PWLFunction& f, const PWLFunction& g)
     while (i < f.PieceCount() && j < g.PieceCount())
     {
         auto& pf = f.Piece(i), &pg = g.Piece(j);
-        if (pf.domain.Intersects(pg.domain))
+        double left = max(pf.domain.left, pg.domain.left), right = min(pf.domain.right, pg.domain.right);
+        if (left <= right)
         {
-            double left = max(pf.domain.left, pg.domain.left), right = min(pf.domain.right, pg.domain.right);
             if (pf.is_vertical() || pg.is_vertical())
             {
                 // A value jump in either operand -> a value jump in the
@@ -972,13 +975,13 @@ PWLFunction operator*(const PWLFunction& f, const PWLFunction& g)
         // Stacked-boundary hold-back (see hold_back_for_stacked_piece above).
         bool f_stack_next = hold_back_for_stacked_piece(f, i, pf);
         bool g_stack_next = hold_back_for_stacked_piece(g, j, pg);
-        if (epsilon_equal(pf.domain.right, pg.domain.right))
+        if (pf.domain.right == pg.domain.right)
         {
             if (f_stack_next) { ++i; }
             else if (g_stack_next) { ++j; }
             else { ++i; ++j; }
         }
-        else if (epsilon_smaller(pf.domain.right, pg.domain.right)) { ++i; }
+        else if (pf.domain.right < pg.domain.right) { ++i; }
         else { ++j; }
     }
     return h;
@@ -1014,6 +1017,19 @@ PWLFunction operator*(double a, const PWLFunction& f)
     return f * a;
 }
 
+namespace
+{
+// Keep the endpoint image synchronized when the max sweep consumes a prefix.
+// Narrow affine pieces interpolate those endpoints directly.
+void trim_left(LinearFunction& p, double x)
+{
+    const double y = p.Value(x);
+    p.domain.left = x;
+    if (p.slope >= 0) p.image.left = y;
+    else p.image.right = y;
+}
+}
+
 PWLFunction Max(const PWLFunction& f_orig, const PWLFunction& g_orig)
 {
     PWLFunction f = f_orig, g = g_orig;
@@ -1032,8 +1048,7 @@ PWLFunction Max(const PWLFunction& f_orig, const PWLFunction& g_orig)
             if (pf.is_vertical()) { h.AddPiece(pf); ++i; continue; }
             double l = pf.domain.left, r = min(pf.domain.right, pg.domain.left);
             h.AddPiece(LinearFunction(Point2D(l, pf.Value(l)), Point2D(r, pf.Value(r))));
-            pf.domain.left = r;
-            pf.image.left = pf.Value(r);
+            trim_left(pf, r);
             if (epsilon_equal(r, pf.domain.right)) ++i;
         }
         else if (epsilon_smaller(pg.domain.left, pf.domain.left))
@@ -1041,8 +1056,7 @@ PWLFunction Max(const PWLFunction& f_orig, const PWLFunction& g_orig)
             if (pg.is_vertical()) { h.AddPiece(pg); ++j; continue; }
             double l = pg.domain.left, r = min(pg.domain.right, pf.domain.left);
             h.AddPiece(LinearFunction(Point2D(l, pg.Value(l)), Point2D(r, pg.Value(r))));
-            pg.domain.left = r;
-            pg.image.left = pg.Value(r);
+            trim_left(pg, r);
             if (epsilon_equal(r, pg.domain.right)) ++j;
         }
         else if (epsilon_equal(pf.domain.left, pg.domain.left))
@@ -1080,8 +1094,8 @@ PWLFunction Max(const PWLFunction& f_orig, const PWLFunction& g_orig)
                     LinearFunction v(Point2D(x0, att), Point2D(x0, other));
                     h.AddPiece(jump ? v : v.as_choice_vertical());
                 }
-                if (pf.is_vertical()) ++i; else { pf.domain.left = x0; }
-                if (pg.is_vertical()) ++j; else { pg.domain.left = x0; }
+                if (pf.is_vertical()) ++i; else { trim_left(pf, x0); }
+                if (pg.is_vertical()) ++j; else { trim_left(pg, x0); }
                 continue;
             }
             double inter = pf.Intersection(pg);
@@ -1089,8 +1103,8 @@ PWLFunction Max(const PWLFunction& f_orig, const PWLFunction& g_orig)
             double r = min(pf.domain.right, pg.domain.right);
             if (epsilon_bigger(inter, l) && epsilon_smaller(inter, r)) r = inter;
             h.AddPiece(LinearFunction(Point2D(l, max(pf.Value(l), pg.Value(l))), Point2D(r, max(pf.Value(r), pg.Value(r)))));
-            pf.domain.left = r;
-            pg.domain.left = r;
+            trim_left(pf, r);
+            trim_left(pg, r);
             if (epsilon_equal(r, pf.domain.right)) ++i;
             if (epsilon_equal(r, pg.domain.right)) ++j;
         }

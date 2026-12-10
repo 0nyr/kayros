@@ -78,17 +78,57 @@ void test_positive_width_before_inversion()
         const auto tau = travel.get<PWLFunction>();
         const auto arr = tau + PWLFunction::IdentityFunction(tau.Domain());
         require(arr.PieceCount() == 4, "arrival retains all four affine pieces");
-        const auto& narrow = arr.Piece(1);
-        require(!narrow.is_vertical() && narrow.domain.left == 1 && narrow.domain.right == 1 + d,
-                "distinct binary64 abscissas delimit a positive-width arrival piece");
+        if (arr.PieceCount() == 4)
+        {
+            const auto& narrow = arr.Piece(1);
+            require(!narrow.is_vertical() && narrow.domain.left == 1 && narrow.domain.right == 1 + d,
+                    "distinct binary64 abscissas delimit a positive-width arrival piece");
+        }
+        double mid = 1 + d/2, value;
+        require(arr.Value(mid) == 3 + d/2 && arr.TryValue(mid, &value) && value == 3 + d/2,
+                "the narrow segment owns its interior");
+        require(arr.MinValueAt(mid) == 3 + d/2 && arr.PieceIncluding(mid) == 1,
+                "the neighbouring piece cannot supply a duration from outside its domain");
+        require(arr.Value(1 + d) == 4 + d, "the arrival attains the upper endpoint of the narrow piece");
         require(close_to(arr.Inverse().Value(4 + 8*d), (29 + 8*d)/15),
                 "arrival inverse on the shallow segment agrees with interpolation");
+
+        const double left = 1 - d;
+        const PWLFunction tail({0, left, 1}, {1, 2 - left, 3});
+        const auto id = PWLFunction::IdentityFunction(tail.Domain());
+        for (const auto& sum : {tail + id, id + tail})
+            require(sum.Domain().right == 1 && sum.Value(1) == 4 && sum.Value(1-d/2) == 3,
+                    "addition visits a narrow final piece in either operand");
+        require((tail * 2.0).Domain().right == 1 && (tail * 2.0).Value(1) == 6,
+                "scalar multiplication retains the narrow final piece");
+
+        // The global slope/intercept formula for this travel-time segment
+        // rounds the ordinate at 1 from 2 to 0. Both input endpoints are binary64.
+        const double next = std::nextafter(1.0, 2.0);
+        const PWLFunction steep({0, 1, next, 3}, {2, 2, 8, 7});
+        const auto steep_arr = steep + PWLFunction::IdentityFunction(steep.Domain());
+        require(steep.Value(1) == 2 && steep.Value(next) == 8,
+                "adjacent-double travel-time endpoints retain their stored ordinates");
+        require(steep_arr.Value(1) == 3 && steep_arr.Value(next) == 9
+                && steep_arr.Inverse().Value(3) == 1 && steep_arr.Inverse().Value(9) == next,
+                "the adjacent-double arrival and inverse retain both endpoints");
+
+        const auto jumped = arrival(true);
+        const double right = std::nextafter(10.0, 11.0);
+        require(jumped.Value(10) == 110 && jumped.TryValue(right, &value) && value == 115
+                && jumped.MinValueAt(right) == 115,
+                "only the jump abscissa takes its attained value");
 
         PWLFunction gap;
         gap.AddPiece(LinearFunction({0, 0}, {1, 1}));
         gap.AddPiece(LinearFunction({1 + d, 1 + d}, {2, 2}));
         require(throws_bare_jump([&] { gap.Inverse(); }, 1 + d),
                 "a gap between collinear pieces cannot be bridged during inversion");
+        PWLFunction overlap;
+        overlap.AddPiece(LinearFunction({0, 0}, {1, 1}));
+        overlap.AddPiece(LinearFunction({1 - d, 1 - d}, {2, 2}));
+        require(throws_bare_jump([&] { overlap.Inverse(); }, 1 - d),
+                "overlapping domains cannot be silently joined during inversion");
     }
 }
 

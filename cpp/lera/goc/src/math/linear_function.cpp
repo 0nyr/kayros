@@ -42,9 +42,33 @@ LinearFunction::LinearFunction(const Point2D& p1, const Point2D& p2)
         domain.left = domain.right;
 }
 
+namespace
+{
+bool narrow_affine(const LinearFunction& f)
+{
+    return f.domain.left < f.domain.right && f.domain.right - f.domain.left <= EPS;
+}
+
+std::pair<double, double> affine_ordinates(const LinearFunction& f)
+{
+    return f.slope >= 0 ? std::make_pair(f.image.left, f.image.right)
+                        : std::make_pair(f.image.right, f.image.left);
+}
+}
+
 double LinearFunction::Value(double x) const
 {
     if (is_vertical()) return intercept; // vertical (jump or choice): attained/representative value
+    if (narrow_affine(*this))
+    {
+        // On a steep, narrow segment the product and intercept can cancel
+        // to a value several units away from an input endpoint.
+        const auto [left, right] = affine_ordinates(*this);
+        if (x == domain.left) return left;
+        if (x == domain.right) return right;
+        const double t = (x - domain.left) / (domain.right - domain.left);
+        return (1.0 - t) * left + t * right;
+    }
     return slope * x + intercept;
 }
 
@@ -68,6 +92,13 @@ double LinearFunction::PreValue(double y) const
 {
     if (!image.Includes(y)) fail(STR(y) + " is not in the image " + STR(image));
     if (is_vertical()) return domain.left; // vertical (jump or choice): every y in the image maps to the single x
+    if (narrow_affine(*this))
+    {
+        const auto [left, right] = affine_ordinates(*this);
+        if (left == right || y == right) return domain.right;
+        if (y == left) return domain.left;
+        return domain.left + ((y - left) / (right - left)) * (domain.right - domain.left);
+    }
     if (epsilon_equal(slope, 0.0)) return domain.right;
     return (y - intercept) / slope;
 }
@@ -137,16 +168,16 @@ LinearFunction LinearFunction::RestrictImage(const Interval& image) const
         LinearFunction v(Point2D(domain.left, att), Point2D(domain.left, other));
         return is_choice_vertical() ? v.as_choice_vertical() : v;
     }
-    if (epsilon_equal(slope, 0.0))
-    {
-        if (image.Includes(intercept)) return *this;
-        else fail("Linear function is empty");
-    }
-    double left = max(this->image.left, image.left);
-    double right = min(this->image.right, image.right);
-    double pre_left = PreValue(left), pre_right = PreValue(right);
-    if (pre_left > pre_right) swap(pre_left, pre_right);
-    return LinearFunction({pre_left, left}, {pre_right, right});
+    if (image.left <= this->image.left && this->image.right <= image.right) return *this;
+    if (this->image.left == this->image.right) fail("Linear function is empty");
+    double low = max(this->image.left, image.left);
+    double high = min(this->image.right, image.right);
+    // A surviving original endpoint retains its abscissa. Re-inverting its
+    // ordinate numerically can create a gap between adjacent clipped pieces.
+    const double pre_low = low == this->image.left ? (slope >= 0 ? domain.left : domain.right) : PreValue(low);
+    const double pre_high = high == this->image.right ? (slope >= 0 ? domain.right : domain.left) : PreValue(high);
+    if (slope < 0) return LinearFunction({pre_high, high}, {pre_low, low});
+    return LinearFunction({pre_low, low}, {pre_high, high});
 }
 
 void LinearFunction::Print(ostream& os) const
