@@ -98,7 +98,7 @@ public:
 	int passes_run = 0, passes_avoided = 0, closes_at_processing = 0, closes_at_pop = 0;
 	int pop_retries = 0, pop_stale_columns = 0;
 	// Which exact pass closes a node. The search asks the ledger for a close with the forward pass, its time capped at exact_forward_cap seconds. When that pass stops on the cap, on memory or on its label limit, it asks for a close with the split pass at the split time of the node, with the time left in the run. With exact_forward_cap <= 0 the split pass is used from the start. split_time_hint is the balance time of the last Exact-level pricing call (BidirectionalLabeling::balance_time), set by the pricing driver, NaN when unknown. The split time of a node is that value at its last exact LP solve, or the middle of the horizon of the exact instance when it is NaN. Any split time is sound.
-	double exact_forward_cap = 2400;
+	double exact_forward_cap = 300;
 	// A node whose forward pass stopped on the cap, and every descendant of it, gives its later forward passes the cap times exact_short_cap_ratio before the split pass.
 	double exact_short_cap_ratio = 0.125;
 	double split_time_hint = std::numeric_limits<double>::quiet_NaN();

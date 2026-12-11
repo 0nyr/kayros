@@ -205,7 +205,7 @@ def solve_duration(
     initial_routes: list[list[int]] | None = None,
     memory_limit_mb: float | None = None,
     verify_final_mask: int = 0,
-    exact_forward_cap: float = 2400.0,
+    exact_forward_cap: float = 300.0,
     exact_short_cap_ratio: float = 0.125,
 ) -> dict[str, Any]:
     """Return the bridge's search record, using its native vertex numbering.

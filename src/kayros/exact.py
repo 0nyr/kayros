@@ -194,7 +194,7 @@ def solve_exact(
     node_limit: int | None = None,
     memory_limit_mb: float | None = None,
     record_path: str | Path | None = None,
-    exact_forward_cap: float = 2400.0,
+    exact_forward_cap: float = 300.0,
     exact_short_cap_ratio: float = 0.125,
 ) -> ExactResult:
     """Search for a minimum-duration solution and check incumbents under td-binary64-exact-v1.

@@ -270,7 +270,7 @@ def test_split_pass_closes_with_the_cost_of_the_forward_pass(instance_path):
     loaded = load_td_instance(instance_path)
     default = solve_exact(loaded, time_limit=300)
     forced = solve_exact(loaded, time_limit=300, exact_forward_cap=0)
-    assert default.raw["effective_algorithm_settings"]["exact_forward_cap"] == 2400.0
+    assert default.raw["effective_algorithm_settings"]["exact_forward_cap"] == 300.0
     assert default.raw["effective_algorithm_settings"]["exact_short_cap_ratio"] == 0.125
     assert default.raw["exact_layer"]["short_cap_closes"] == 0
     assert forced.raw["effective_algorithm_settings"]["exact_forward_cap"] == 0.0

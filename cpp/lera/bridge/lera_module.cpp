@@ -65,7 +65,7 @@ PYBIND11_MODULE(_lera, m) {
         py::arg("initial_routes") = std::vector<std::vector<int>>{},
         py::arg("memory_limit_mb") = 0.0, py::arg("on_event") = py::none(),
         py::kw_only(), py::arg("stepwise"), py::arg("verify_final_mask") = 0,
-        py::arg("exact_forward_cap") = 2400.0, py::arg("exact_short_cap_ratio") = 0.125);
+        py::arg("exact_forward_cap") = 300.0, py::arg("exact_short_cap_ratio") = 0.125);
 
     // Expose the monotone NDCPWLF primitives for direct tests of jump semantics.
     auto nyr_mod = m.def_submodule(

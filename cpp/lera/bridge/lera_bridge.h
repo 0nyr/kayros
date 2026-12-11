@@ -27,7 +27,7 @@ struct SolveParams {
     // Differential empty-pass check used by native pricing regression tests.
     int verify_final_mask = 0;
     // Seconds of the forward exact pass of a close before the search falls back to the split pass, 0 or less for the split pass from the start (BCP::exact_forward_cap).
-    double exact_forward_cap = 2400.0;
+    double exact_forward_cap = 300.0;
     // The forward cap of a node whose forward pass, or that of an ancestor, stopped on the cap is exact_forward_cap times this ratio (BCP::exact_short_cap_ratio).
     double exact_short_cap_ratio = 0.125;
     // Anytime hook: called synchronously on every new BCP incumbent
