@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <deque>
@@ -28,9 +27,6 @@ Instance::Instance(long long capacity, double lo, double hi, std::optional<doubl
     if (capacity < 0) throw std::invalid_argument("negative capacity");
     for (const CustomerInput &c : customers)
         if (c.demand < 0) throw std::invalid_argument("negative demand");
-    // A stored label has a load q <= capacity, so q + demand cannot overflow.
-    for (const CustomerInput &c : customers)
-        if (c.demand > LLONG_MAX - capacity) throw std::invalid_argument("demand too large");
     const int N = n + 1;
     dem.assign(N, 0);
     cust.resize(N), has_win.assign(N, false), win_close.resize(N), service.resize(N);
@@ -242,7 +238,7 @@ struct Pricer {
         }
         // Every load is a multiple of g, so the remaining capacity counts in units of g.
         const long long R = I.cap / g;
-        if (R + 1 > (1 << 20) / N) return;  // too many entries, so only the knapsack term is used
+        if (R >= (1 << 20) / N) return;  // too many entries, so only the knapsack term is used
         gq = g, Rq = R;
         B1.assign(N * (R + 1), Q(0)), B2 = B1, S1.assign(N * (R + 1), -1);
         // By increasing r. A successor x of demand d >= 1 unit reads the entries of r - d, already final.
@@ -314,7 +310,7 @@ struct Pricer {
         for (int x = 1; x <= I.n; ++x) {
             if (l.V[x]) continue;
             const int e = l.v * (I.n + 1) + x;
-            if (l.q + I.dem[x] > I.cap || (I.has_win[x] && I.reach[e] && t0 + I.dmin[e] > I.win_close[x])) l.U[x] = true;
+            if (I.dem[x] > I.cap - l.q || (I.has_win[x] && I.reach[e] && t0 + I.dmin[e] > I.win_close[x])) l.U[x] = true;
         }
     }
 
@@ -408,7 +404,7 @@ struct Pricer {
                 if (L[id].v != 0) complete(id);
                 for (int x = 1; x <= I.n; ++x) {
                     const Label &P = L[id];
-                    if (P.V[x] || P.q + I.dem[x] > I.cap || forbid[P.v * (I.n + 1) + x] || !I.a(P.v, x)) continue;
+                    if (P.V[x] || I.dem[x] > I.cap - P.q || forbid[P.v * (I.n + 1) + x] || !I.a(P.v, x)) continue;
                     Label N;
                     N.f = P.f;
                     if (!extend_curve(I, N.f, P.v, x)) { ++st.empty; continue; }
@@ -638,7 +634,7 @@ struct Pricer {
                 for (int u = 1; u <= I.n; ++u) {
                     const Label *P = pid < 0 ? nullptr : &B[pid];
                     const long long q = P ? P->q : 0;
-                    if ((P && P->V[u]) || q + I.dem[u] > I.cap || !allowed(u, t)) continue;
+                    if ((P && P->V[u]) || I.dem[u] > I.cap - q || !allowed(u, t)) continue;
                     Label N;
                     if (!backward_leg(id, u, t, N.f)) continue;
                     if (P && (N.f = compose_maps(N.f, P->f)).empty()) continue;
@@ -651,7 +647,7 @@ struct Pricer {
                     // Unreachable customers (Claim 8) by the capacity alone, since no prefix of the label visits a customer that does not fit.
                     N.U = N.V;
                     for (int x = 1; x <= I.n; ++x)
-                        if (!N.V[x] && N.q + I.dem[x] > I.cap) N.U[x] = true;
+                        if (!N.V[x] && I.dem[x] > I.cap - N.q) N.U[x] = true;
                     ++st.bw_created;
                     // Dropped before any dominance test and before it is stored (backward bound), when no prefix exists or every value of the join with the label or with a label that extends it is at least 0.
                     if (bounded) {

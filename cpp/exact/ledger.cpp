@@ -22,13 +22,23 @@ Q canonical(Q q) {
 
 }  // namespace
 
-Ledger::Ledger(InstanceData data, std::optional<int> fleet)
-    : data_(std::move(data)), fleet_(fleet),
+mpz_class parse_fleet(const std::string &text) {
+    mpz_class value;
+    if (text.empty() || value.set_str(text, 10) != 0 || value.get_str() != text)
+        throw std::invalid_argument("bad fleet token '" + text + "'");
+    return value;
+}
+
+int Ledger::max_routes() const {
+    return fleet_ && *fleet_ < instance_.n ? static_cast<int>(fleet_->get_si()) : instance_.n;
+}
+
+Ledger::Ledger(InstanceData data, std::optional<mpz_class> fleet)
+    : data_(std::move(data)), fleet_(std::move(fleet)),
       instance_(data_.capacity, data_.lo, data_.hi, data_.depot_close, data_.customers, data_.arcs) {
     if (fleet_ && *fleet_ < 1) throw std::invalid_argument("fleet limit below 1");
     // The pass checks the capacity on every prefix of a route, offer on the whole
-    // route. Both agree when demands are nonnegative. The bounds keep every load
-    // sum of the pass and of offer below 2^63.
+    // route. Both agree when demands are nonnegative and fit within capacity.
     if (data_.capacity < 0 || data_.capacity > (1LL << 62)) throw std::invalid_argument("capacity outside 0..2^62");
     for (const CustomerInput &c : data_.customers)
         if (c.demand < 0 || c.demand > data_.capacity) throw std::invalid_argument("demand outside 0..capacity");
@@ -70,7 +80,7 @@ std::optional<std::vector<std::pair<int, int>>> Ledger::forbidden(int node) cons
 OfferOutcome Ledger::offer(const std::vector<std::vector<int>> &routes) {
     const int n = instance_.n;
     OfferOutcome o;
-    if (fleet_ && routes.size() > static_cast<std::size_t>(*fleet_)) return o.reason = "more routes than the fleet limit", o;
+    if (fleet_ && routes.size() > static_cast<std::size_t>(max_routes())) return o.reason = "more routes than the fleet limit", o;
     std::vector<int> visits(n + 1, 0);
     Q cost = 0;
     for (const std::vector<int> &r : routes) {
@@ -186,7 +196,7 @@ CloseOutcome Ledger::close(int node, const std::vector<std::array<int, 3>> &cuts
         return c.reason = "no feasible route at the node", c;
     }
     const Q delta = *res.min_rc < 0 ? Q(-*res.min_rc) : Q(0);
-    const Q kappa(fleet_ ? std::min(n, *fleet_) : n);
+    const Q kappa(max_routes());
     Q L = 0;
     for (int v = 1; v <= n; ++v) L += cert.pi[v];
     for (const Q &s : cert.sigma) L += s;
@@ -411,7 +421,7 @@ std::string apply(Ledger &ledger, const Operation &op) {
 void Ledger::write(std::ostream &out) const {
     const InstanceData &d = data_;
     out << "kayros-ledger-record 1\n";
-    out << "fleet " << (fleet_ ? std::to_string(*fleet_) : "none") << '\n';
+    out << "fleet " << (fleet_ ? fleet_->get_str() : "none") << '\n';
     out << "capacity " << d.capacity << '\n';
     out << "departure " << hex_double(d.lo) << ' ' << hex_double(d.hi) << '\n';
     out << "close " << (d.depot_close ? hex_double(*d.depot_close) : "none") << '\n';
@@ -436,7 +446,7 @@ Replay replay(std::istream &in) {
     Replay out;
     try {
         InstanceData d;
-        std::optional<int> fleet;
+        std::optional<mpz_class> fleet;
         {
             Tokens t = next_line(in);
             t.expect("kayros-ledger-record"), t.expect("1"), t.end();
@@ -445,7 +455,7 @@ Replay replay(std::istream &in) {
             Tokens t = next_line(in);
             t.expect("fleet");
             const std::string w = t.word();
-            if (w != "none") fleet = Tokens(w).small(-big, big);
+            if (w != "none") fleet = parse_fleet(w);
             t.end();
         }
         {

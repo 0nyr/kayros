@@ -364,9 +364,9 @@ Label* MonodirectionalLabeling::ExtensionStep(const LazyLabel& ll) const
 		}
 	}
 	lv->min_cost = min(img(lv->duration)) - lv->p - lv->cut_cost;
-	if (tr) fprintf(stderr, "TRC EXT path=%s rw=[%.3f,%.3f] dur_img=[%.3f,%.3f] min_cost=%.6f q=%.1f\n",
+	if (tr) fprintf(stderr, "TRC EXT path=%s rw=[%.3f,%.3f] dur_img=[%.3f,%.3f] min_cost=%.6f q=%lld\n",
 		trace::path_str(lv).c_str(), lv->rw.left, lv->rw.right,
-		min(img(lv->duration)), max(img(lv->duration)), lv->min_cost, lv->q);
+		min(img(lv->duration)), max(img(lv->duration)), lv->min_cost, static_cast<long long>(lv->q));
 	// Full piece dump of the witness label's duration function AND of
 	// its parent's CURRENT (possibly domination-shrunk) duration at extension
 	// time (dev tool; KAYROS_TRACE_DUMP=1 with the path trace on).
@@ -402,7 +402,7 @@ bool MonodirectionalLabeling::DominationStep(Label* l) const
 	auto packed_it = packed_[l->v].begin();
 	for (auto& demand_entry : U[l->v])
 	{
-		if (epsilon_bigger(demand_entry.first, l->q)) break;
+		if (demand_entry.first > l->q) break;
 		const vector<PackedEntry>* packed = nullptr;
 		if (packed_filter) { packed = &*packed_it; ++packed_it; }
 		const BoundLevel& bucket = demand_entry.second;
@@ -475,7 +475,7 @@ int MonodirectionalLabeling::CorrectionStep(Label* m)
 	for (auto it_d = U[m->v].rbegin(); it_d != U[m->v].rend(); ++it_d)
 	{
 		auto& demand_entry = *it_d;
-		if (epsilon_smaller(demand_entry.first, m->q)) break;
+		if (demand_entry.first < m->q) break;
 		vector<PackedEntry>* packed = nullptr;
 		if (packed_filter) { packed = &*packed_it; ++packed_it; }
 		if (packed && packed->size() != demand_entry.second.size())
@@ -539,7 +539,7 @@ void MonodirectionalLabeling::ProcessStep(Label* l)
 	{
 		// Same insertion as below, mirrored at the same index in the
 		// packed copy.
-		const CapacityUnit key = floor(l->q);
+		const CapacityUnit key = l->q;
 		BoundLevel& bucket = U[l->v].Insert(key, {});
 		// Mirror VectorMap::Insert: a new demand key opens an empty packed
 		// bucket at the same sorted position.
@@ -558,8 +558,8 @@ void MonodirectionalLabeling::ProcessStep(Label* l)
 		packed.insert(packed.begin() + position, PackedEntry{alpha(l, partial), l->U});
 		return;
 	}
-	if (sort_by_cost) insert_sorted(U[l->v].Insert(floor(l->q), {}), l, [&](Label* l1, Label* l2) { return alpha(l1, partial) < alpha(l2, partial); });
-	else U[l->v].Insert(floor(l->q), {}).push_back(l); // else, just push it to the end of the list.
+	if (sort_by_cost) insert_sorted(U[l->v].Insert(l->q, {}), l, [&](Label* l1, Label* l2) { return alpha(l1, partial) < alpha(l2, partial); });
+	else U[l->v].Insert(l->q, {}).push_back(l); // else, just push it to the end of the list.
 }
 
 vector<LazyLabel> MonodirectionalLabeling::EnumerationStep(Label* l) const
@@ -573,7 +573,7 @@ vector<LazyLabel> MonodirectionalLabeling::EnumerationStep(Label* l) const
 	{
 		bool tr = trace_next >= 0 && v == trace_next;
 		if (l->U.test(v)) { if (tr) fprintf(stderr, "TRC ENUM-SKIP path=%s v=%d reason=unreachable-set\n", trace::path_str(l).c_str(), v); continue; }
-		if (epsilon_bigger(l->q + vrp_.q[v], vrp_.Q)) { if (tr) fprintf(stderr, "TRC ENUM-SKIP path=%s v=%d reason=capacity\n", trace::path_str(l).c_str(), v); continue; }
+		if (vrp_.q[v] > vrp_.Q - l->q) { if (tr) fprintf(stderr, "TRC ENUM-SKIP path=%s v=%d reason=capacity\n", trace::path_str(l).c_str(), v); continue; }
 		if (epsilon_bigger(min(l->rw), max(dom(vrp_.arr[l->v][v])))) { if (tr) fprintf(stderr, "TRC ENUM-SKIP path=%s v=%d reason=rw-beyond-arr-dom rw_min=%.3f arr_dom_max=%.3f\n", trace::path_str(l).c_str(), v, min(l->rw), max(dom(vrp_.arr[l->v][v]))); continue; }
 		double makespan = vrp_.arr[l->v][v](max(min(l->rw), min(dom(vrp_.arr[l->v][v]))));
 		LazyLabel ll{l, v, cross ? l->rw.left : makespan};

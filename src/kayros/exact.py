@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Literal
@@ -95,7 +96,12 @@ def _record_header(text: str) -> dict[str, Any]:
 
     if next(lines).split() != ["kayros-ledger-record", "1"]:
         raise ValueError("record header: unknown format")
-    (fleet,) = words("fleet")
+    (fleet_token,) = words("fleet")
+    fleet = None
+    if fleet_token != "none":
+        if not (fleet_token.isascii() and fleet_token.isdecimal()) or fleet_token.startswith("0"):
+            raise ValueError("record header: expected a positive decimal fleet limit")
+        fleet = int(Decimal(fleet_token))
     (capacity,) = words("capacity")
     lo, hi = words("departure")
     (close,) = words("close")
@@ -124,7 +130,7 @@ def _record_header(text: str) -> dict[str, Any]:
     if next(lines).split() != ["operations"]:
         raise ValueError("record header: no operations line")
     return {
-        "fleet": None if fleet == "none" else int(fleet), "capacity": int(capacity),
+        "fleet": fleet, "capacity": int(capacity),
         "departure": (float.fromhex(lo), float.fromhex(hi)), "close": _hex_or_none(close),
         "customers": customers, "arcs": arcs,
     }
@@ -197,6 +203,8 @@ def solve_exact(
 
     exact_forward_cap is the time in seconds that the exact forward pass of a close may take. When that pass stops on this cap or on the memory limit, the search closes the node with the split pass instead, in the time left (the split time only changes the cost of the pass, not the result). A value of 0 or less uses the split pass from the start. Once a forward pass of a node stops on the cap, that node and its descendants give their later forward passes the cap times exact_short_cap_ratio. The raw block "exact_layer" counts the closes and the removals of each pass, and the forward passes run with the short cap (short_cap_closes). On an instance without time windows the split pass also drops backward labels by a bound, which leaves the result unchanged, and the raw block "ledger" gives the value of that option (backward_bound, 2 without time windows and 0 otherwise) and the profile under which the ledger reads the instance (profile, "td-binary64-exact-v1"), as kayros_ledger_verify prints them.
 
+    A positive fleet limit K is recorded exactly in the proof. The search uses min(K, num_customers) because each route visits at least one distinct customer. Replay derives this bound from the original fleet field in the record.
+
     Raises ValueError, before any search, when the exact layer refuses the instance (for example more customers than its pass accepts, which is 255, a capacity above 2^62 or a demand above the capacity). The message names the refusal and the input that caused it.
     """
     if isinstance(instance, LoadedTDInstance):
@@ -206,6 +214,19 @@ def solve_exact(
     else:
         loaded = load_instance(instance, verify=verify)
 
+    # Check the native domain while the original integers are still available.
+    # The profile validator below also checks types and binary64 representability.
+    capacity = loaded.instance.vehicle_capacity
+    if type(capacity) is int:
+        if not 0 <= capacity <= 2**62:
+            raise ValueError(f"vehicle_capacity is {Decimal(capacity)}, outside 0 to 2^62. No search was run.")
+        for customer, demand in enumerate(loaded.instance.demands):
+            if type(demand) is int and not 0 <= demand <= capacity:
+                raise ValueError(
+                    "the exact layer refuses this instance (demand outside 0..capacity). "
+                    f"Customer {customer} has demand {Decimal(demand)}, outside 0 to the vehicle capacity {capacity}. "
+                    "No search was run."
+                )
     prepared = prepare_exact(loaded, objective_function=ObjectiveFunction.DURATION)
     end_depot = loaded.instance.num_customers + 1
     best: ExactEvaluation | None = None

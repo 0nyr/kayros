@@ -111,7 +111,7 @@ def test_raw_closure_cannot_certify_an_invalid_incumbent(instance_path, monkeypa
 
 @pytest.mark.parametrize("instance_path", RIFKI, ids=["Rifki-1"])
 def test_instance_refused_by_the_exact_layer_fails_before_the_search(instance_path):
-    # A demand above the capacity passes the library checks of the instance and is refused by the constructor of the ledger, so the solve must fail there.
+    # A demand above capacity passes the library checks and must be refused before search.
     loaded = load_td_instance(instance_path)
     capacity = loaded.instance.vehicle_capacity
     loaded.instance.demands[3] = capacity + 1
@@ -127,13 +127,13 @@ def test_instance_refused_by_the_exact_layer_fails_before_the_search(instance_pa
 
 
 @pytest.mark.parametrize("instance_path", RIFKI, ids=["Rifki-1"])
-def test_demand_that_could_overflow_a_load_is_refused_with_its_input(instance_path):
-    # The pass refuses a demand above 2^63 - 1 minus the capacity first ("demand too large"), and the message still names the customer and its demand. The library accepts only demands and capacities exact in binary64, so the demand is 2^63 - 1024, the largest such value below 2^63, and the capacity is raised to 2048 so that the sum overflows.
+def test_large_demand_above_capacity_is_refused_with_its_input(instance_path):
+    # Both operands are binary64-exact, and their sum would overflow int64.
     loaded = load_td_instance(instance_path)
     loaded.instance.vehicle_capacity = capacity = 2048
     loaded.instance.demands[3] = demand = 2**63 - 1024
     expected = (
-        r"^the exact layer refuses this instance \(demand too large\)\. "
+        r"^the exact layer refuses this instance \(demand outside 0\.\.capacity\)\. "
         rf"Customer 3 has demand {demand}, outside 0 to the vehicle capacity {capacity}\. "
         r"No search was run"
     )

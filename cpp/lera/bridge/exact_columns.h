@@ -26,9 +26,13 @@ struct ExactColumn {
 inline ExactColumn exact_column(kayros::ExactRoutePricer& pricer, const kayros::Instance& ci, const goc::GraphPath& path) {
     std::vector<std::int32_t> customers;
     std::int64_t load = 0;
-    for (goc::Vertex v : path)
-        if (v != 0 && v != ci.num_customers + 1) { customers.push_back(v); load += ci.demands[v]; }
-    if (customers.empty() || load > ci.vehicle_capacity) return {};
+    for (goc::Vertex v : path) {
+        if (v == 0 || v == ci.num_customers + 1) continue;
+        if (ci.demands[v] > ci.vehicle_capacity - load) return {};
+        load += ci.demands[v];
+        customers.push_back(v);
+    }
+    if (customers.empty()) return {};
     std::int32_t from = 0;
     for (std::int32_t to : customers) {
         if (ci.arc(from, to).n == 0) return {};

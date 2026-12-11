@@ -44,7 +44,6 @@ namespace {
 kayros::Instance build_checker_instance(const nlohmann::json& raw) {
     kayros::Instance ci;
     ci.num_customers = raw.at("num_customers").get<int32_t>();
-    ci.num_vehicles = raw.at("num_vehicles").get<int32_t>();
     ci.vehicle_capacity = raw.at("vehicle_capacity").get<int64_t>();
     ci.horizon_start = raw.at("horizon")[0].get<double>();
     ci.horizon_end = raw.at("horizon")[1].get<double>();
@@ -106,11 +105,11 @@ kayros::exact::InstanceData ledger_instance(const kayros::Instance& ci) {
 }
 
 // The input that the exact layer refuses, for the message of a refused solve. It names the field, its value and the bound for the checks of the Ledger constructor (ledger.h) and the customer count of the exact pass. The other refusals of the exact instance (arcs, knots, horizons) are named by the message of its constructor only.
-std::string refused_input(const kayros::Instance& ci) {
+std::string refused_input(const kayros::Instance& ci, const std::optional<mpz_class>& fleet) {
     std::ostringstream m;
     if (ci.num_customers < 1 || ci.num_customers > kayros::exact::max_customers)
         m << " The instance has " << ci.num_customers << " customers, and the exact pass accepts 1 to " << kayros::exact::max_customers << ".";
-    if (ci.num_vehicles == 0) m << " The fleet limit K is 0, and it must be at least 1.";
+    if (fleet && *fleet < 1) m << " The fleet limit K is " << fleet->get_str() << ", and it must be at least 1.";
     if (ci.vehicle_capacity < 0 || ci.vehicle_capacity > (int64_t(1) << 62))
         m << " The vehicle capacity is " << ci.vehicle_capacity << ", outside 0 to 2^62.";
     for (int32_t v = 1; v <= ci.num_customers && v < (int32_t)ci.demands.size(); ++v)
@@ -130,16 +129,26 @@ std::string solve_exact_json(const std::string& payload, const SolveParams& para
     nlohmann::json inst = nlohmann::json::parse(payload);
 
     // Preserve the original binary64 data before preprocessing mutates the payload. Every column of the master is evaluated on it by the exact header.
-    const kayros::Instance checker_inst = build_checker_instance(inst.at("mamut_raw"));
+    const auto& raw = inst.at("mamut_raw");
+    kayros::Instance checker_inst = build_checker_instance(raw);
+    const auto& encoded_fleet = raw.at("num_vehicles");
+    std::optional<mpz_class> fleet;
+    const bool unlimited = encoded_fleet.type() == nlohmann::json::value_t::number_integer
+        && encoded_fleet.get<std::int64_t>() == -1;
+    if (!unlimited) {
+        const auto token = encoded_fleet.is_string() ? encoded_fleet.get<std::string>() : encoded_fleet.dump();
+        fleet = kayros::exact::parse_fleet(token);
+    }
     // The ledger of the exact layer, 1 per solve, built before any search. When the exact layer refuses the instance, no run on it could claim optimality, so the solve fails here with the refusal and the input that caused it.
     std::unique_ptr<kayros::exact::Ledger> ledger;
     try {
-        ledger = std::make_unique<kayros::exact::Ledger>(ledger_instance(checker_inst),
-            checker_inst.num_vehicles < 0 ? std::nullopt : std::optional<int>(checker_inst.num_vehicles));
+        ledger = std::make_unique<kayros::exact::Ledger>(ledger_instance(checker_inst), fleet);
     } catch (const std::invalid_argument& e) {
         throw std::invalid_argument(std::string("the exact layer refuses this instance (") + e.what() + ")."
-            + refused_input(checker_inst) + " No search was run, since a run without the exact layer cannot claim optimality.");
+            + refused_input(checker_inst, fleet) + " No search was run, since a run without the exact layer cannot claim optimality.");
     }
+    checker_inst.num_vehicles = fleet ? ledger->max_routes() : -1;
+    inst["nb_vehicles"] = checker_inst.num_vehicles;
     kayros::ExactRoutePricer pricer(checker_inst);
     inst.erase("mamut_raw");
 

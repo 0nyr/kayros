@@ -539,7 +539,7 @@ void shadow_gates(Tally &t) {
     std::cout << "shadow: " << pairs << " curve pairs, exact refusals " << refused << ", shadow rejections " << rejected << '\n';
 }
 
-// The Instance refuses with std::invalid_argument a negative demand and a negative capacity, which the knapsack term of the completion bound cannot take, and a demand above LLONG_MAX - capacity, for which a load plus the demand could overflow. A demand of exactly LLONG_MAX - capacity is accepted.
+// The knapsack bound requires nonnegative capacity and demands. An oversized item cannot extend a label.
 void input_gates(Tally &t) {
     struct Case {
         const char *what;
@@ -548,8 +548,8 @@ void input_gates(Tally &t) {
     };
     const Case cases[] = {{"a negative demand", 2, -1, "negative demand"},
                           {"a negative capacity", -1, 1, "negative capacity"},
-                          {"a demand above LLONG_MAX - capacity", 2, LLONG_MAX - 1, "demand too large"},
-                          {"a demand of LLONG_MAX - capacity", 2, LLONG_MAX - 2, nullptr}};
+                          {"an unreachable demand", 2, LLONG_MAX, nullptr},
+                          {"a legal full load", 1LL << 62, 1LL << 62, nullptr}};
     for (const Case &c : cases) {
         Data d = base(2, 2);
         d.arcs = {flat(0, 1, 1), flat(1, 0, 1), flat(0, 2, 1), flat(2, 0, 1)};
@@ -564,7 +564,34 @@ void input_gates(Tally &t) {
         if (c.message && got != c.message) t.fail(std::string(c.what) + " was not refused with \"" + c.message + "\" (got \"" + got + "\")");
         if (!c.message && !got.empty()) t.fail(std::string(c.what) + " was refused: " + got);
     }
-    std::cout << "input: 3 refusals and 1 boundary case\n";
+    // With unit travel and price 10 per customer, a singleton costs -8 and a pair costs -17.
+    // These known optima exercise both sides of full capacity, including a table-disabled capacity of LLONG_MAX.
+    const long long full = 1LL << 62;
+    struct LoadCase { long long capacity, first, second; int min_rc; };
+    for (const LoadCase c : {LoadCase{full, full, full, -8}, LoadCase{full, full, 1, -8},
+                             LoadCase{full, full - 1, 1, -17}, LoadCase{LLONG_MAX, LLONG_MAX, 1, -8}}) {
+        Data d = base(2, c.capacity);
+        d.cust[0].demand = c.first;
+        d.cust[1].demand = c.second;
+        for (int i = 0; i <= 2; ++i)
+            for (int j = 0; j <= 2; ++j)
+                if (i != j) d.arcs.push_back(flat(i, j, 1));
+        const ex::Instance I = build(d);
+        ex::Duals duals;
+        duals.pi = {0, 10, 10};
+        for (int mode : {-1, 0, 1, 2}) {
+            ex::Options opts;
+            if (mode >= 0) {
+                opts.split = Q(1);
+                opts.backward_bound = mode;
+            }
+            const ex::Result result = ex::price(I, duals, opts);
+            ++t.checks;
+            if (result.status != ex::Status::finished || result.min_rc != Q(c.min_rc))
+                t.fail("incorrect optimum for full-load pricing, mode " + std::to_string(mode));
+        }
+    }
+    std::cout << "input: 2 refusals, 2 accepted boundaries and 16 full-load pricing cases\n";
 }
 
 // A label limit makes the pass unresolved: no minimum and no best route are returned,

@@ -321,7 +321,7 @@ BLBExecutionLog BidirectionalLabeling::Run(
 				for (Label* l: P)
 				{
 					if (correcting && l->duration.Empty()) continue;
-					insert_sorted(M[d][l->v].Insert(floor(l->q), {}), l, [] (Label* l, Label* m) { return l->min_cost < m->min_cost; });
+					insert_sorted(M[d][l->v].Insert(l->q, {}), l, [] (Label* l, Label* m) { return l->min_cost < m->min_cost; });
 				}
 			
 			// If iterative-merge is enabled, then try to merge.
@@ -491,7 +491,7 @@ void BidirectionalLabeling::IterativeMerge(Label* l, const MonodirectionalLabeli
 	{
 		if (run_deadline_.Reached()) break;
 		if (pool_size() >= solution_limit) break; // Do not exceed solution limit.
-		if (epsilon_bigger(demand_entry.first+l->q-vrp_.q[l->v], vrp_.Q)) break;
+		if (demand_entry.first > vrp_.Q - (l->q - vrp_.q[l->v])) break;
 		for (auto& m: demand_entry.second)
 		{
 			if (pool_size() >= solution_limit) break; // Do not exceed solution limit.
@@ -541,15 +541,15 @@ void BidirectionalLabeling::LastArcMerge(LBQueue& qf, const MonodirectionalLabel
 			if (tr_arc)
 				for (Label* m: entry.second)
 					if (trace::merge_bwd_suffix(m))
-						fprintf(stderr, "TRC LAM-WITNESS l=%s m=%s q_entry=%.1f m_min_cost=%.6f l_min_cost=%.6f P=%.6f sum=%.6f q_break=%d\n",
+						fprintf(stderr, "TRC LAM-WITNESS l=%s m=%s q_entry=%lld m_min_cost=%.6f l_min_cost=%.6f P=%.6f sum=%.6f q_break=%d\n",
 							trace::path_str(l).c_str(), trace::path_str(m).c_str(),
-							entry.first, m->min_cost, l->min_cost, pp_.P[l->v],
+							static_cast<long long>(entry.first), m->min_cost, l->min_cost, pp_.P[l->v],
 							m->min_cost+l->min_cost+pp_.P[l->v] + l->cut_cost - l->parent->cut_cost,
-							(int) epsilon_bigger(entry.first + l->q - vrp_.q[l->v], vrp_.Q));
-			if (epsilon_bigger(entry.first + l->q - vrp_.q[l->v], vrp_.Q))
+							(int) (entry.first > vrp_.Q - (l->q - vrp_.q[l->v])));
+			if (entry.first > vrp_.Q - (l->q - vrp_.q[l->v]))
 			{
-				if (tr_arc) fprintf(stderr, "TRC LAM-QBREAK l=%s v=%d q_entry=%.1f\n",
-					trace::path_str(l).c_str(), (int) ll.v, entry.first);
+				if (tr_arc) fprintf(stderr, "TRC LAM-QBREAK l=%s v=%d q_entry=%lld\n",
+					trace::path_str(l).c_str(), (int) ll.v, static_cast<long long>(entry.first));
 				break;
 			}
 			if (pool_size() >= solution_limit) break; // Do not exceed solution limit.

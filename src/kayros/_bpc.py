@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 from typing import Any, Callable
 
 from mamut_routing_lib.td import LoadedTDInstance
@@ -101,7 +102,11 @@ def _fleet_limit(instance: Any) -> int:
     K = 0 passes through, so that the exact layer refuses it with its own message instead of reading it as no limit.
     """
     fleet = getattr(instance, "num_vehicles", None)
-    return -1 if fleet is None else int(fleet)
+    if fleet is None:
+        return -1
+    if fleet < 0:
+        raise ValueError(f"num_vehicles is {Decimal(int(fleet))}, outside the supported range of positive integers")
+    return int(fleet)
 
 
 def to_lera_payload(loaded: LoadedTDInstance) -> dict[str, Any]:
@@ -109,6 +114,7 @@ def to_lera_payload(loaded: LoadedTDInstance) -> dict[str, Any]:
     instance = loaded.instance
     atfs = loaded.atfs
     n = instance.num_customers
+    fleet = _fleet_limit(instance)
     nv = n + 2  # 0 = start depot, 1..n = customers, n+1 = end depot (copy of 0)
 
     # TDVRP instances carry no time windows: trivial-TW encoding maps
@@ -152,7 +158,8 @@ def to_lera_payload(loaded: LoadedTDInstance) -> dict[str, Any]:
     # exact evaluation gets the untouched ATF breakpoints verbatim.
     mamut_raw = {
         "num_customers": n,
-        "num_vehicles": _fleet_limit(instance),
+        # Large JSON numbers can become binary64 before the bridge reads them.
+        "num_vehicles": str(Decimal(fleet)) if fleet > 2**63 - 1 else fleet,
         "vehicle_capacity": int(instance.vehicle_capacity),
         "horizon": [float(atfs.horizon[0]), float(atfs.horizon[1])],
         "has_time_windows": tws is not None,
@@ -174,8 +181,8 @@ def to_lera_payload(loaded: LoadedTDInstance) -> dict[str, Any]:
         "nb_vertices": nv,
         "start_depot": 0,
         "end_depot": n + 1,
-        "nb_vehicles": _fleet_limit(instance),
-        "vehicle_capacity": float(instance.vehicle_capacity),
+        "nb_vehicles": min(n, fleet),
+        "vehicle_capacity": int(instance.vehicle_capacity),
         "horizon": horizon,
         "time_windows": time_windows,
         "demands": demands,

@@ -125,6 +125,9 @@ struct Limits {
     long long memory_limit = 0; // bytes of resident memory of the process, 0: none
 };
 
+// Parse a canonical decimal fleet token without narrowing it to a machine integer.
+mpz_class parse_fleet(const std::string &text);
+
 class Ledger {
 public:
     // fleet is the limit K on the number of routes, absent when the instance has
@@ -132,7 +135,10 @@ public:
     // above the capacity, when the capacity is negative or above 2^62, and on
     // every input the Instance constructor refuses (n outside 1..max_customers,
     // non-FIFO knots, unequal horizons, ...).
-    Ledger(InstanceData data, std::optional<int> fleet);
+    Ledger(InstanceData data, std::optional<mpz_class> fleet);
+
+    // Each nonempty route consumes a distinct customer, so at most n routes are needed.
+    int max_routes() const;
 
     OfferOutcome offer(const std::vector<std::vector<int>> &routes);
     BranchOutcome branch(int node, int i, int j);
@@ -164,7 +170,7 @@ private:
     bool reaches(const Q &L) const;  // L >= U, the test of Claim 3
 
     InstanceData data_;
-    std::optional<int> fleet_;
+    std::optional<mpz_class> fleet_;  // original input, as serialized in the proof
     Instance instance_;
     std::optional<Q> U_;
     std::vector<std::vector<int>> incumbent_;

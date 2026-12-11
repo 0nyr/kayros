@@ -8,6 +8,7 @@
 #include <stdexcept>
 
 #include "labeling/bidirectional_labeling.h"
+#include "preprocess/preprocess_capacity.h"
 
 using namespace goc;
 using namespace nyr;
@@ -29,7 +30,7 @@ VRPInstance instance(int seed) {
     vrp.T = 20.0;
     vrp.horizon = {0.0, vrp.T};
     vrp.Q = 3.0;
-    vrp.q = {0.0, 1.0, 1.0, 1.0, 1.0, 0.0};
+    vrp.q = {0, 1, 1, 1, 1, 0};
     vrp.tw = std::vector<goc::Interval>(6, vrp.horizon);
     vrp.time_steps = {vrp.horizon};
     vrp.tau = vrp.pretau = vrp.arr = vrp.dep = Matrix<PWLFunction>(6, 6);
@@ -50,6 +51,25 @@ VRPInstance instance(int seed) {
         }
     }
     return vrp;
+}
+
+void test_integer_route_load() {
+    auto vrp = instance(0);
+    const auto base = 1LL << 53;
+    vrp.Q = base + 6;
+    vrp.q = {0, base + 2, 1, 2, 1, 0};
+    const GraphPath route{0, 1, 2, 3, 4, 5};
+    require(vrp.ReadyTime(route, 0) < vrp.T, "The exactly full route must reach the depot");
+    ++vrp.q[4];
+    require(vrp.ReadyTime(route, 0) == INFTY, "One extra demand unit must invalidate the route");
+
+    const auto capacity = 1LL << 62;
+    nlohmann::json preprocessed = vrp.D;
+    preprocessed["vehicle_capacity"] = capacity;
+    preprocessed["demands"] = {0, capacity, 1, 0, 0, 0};
+    preprocess_capacity(preprocessed);
+    require(preprocessed["arcs"][1][2] == 0, "Capacity preprocessing must remove the overfull arc");
+    require(preprocessed["arcs"][1][3] == 1, "Capacity preprocessing must retain the exactly full arc");
 }
 
 double route_reduced_cost(const GraphPath& path, const PricingProblem& problem, int seed) {
@@ -125,6 +145,7 @@ void test_empty_negative_route_is_counted() {
 
 int main() {
     try {
+        test_integer_route_load();
         test_empty_negative_route_is_counted();
         int calls = 0;
         long long corrected = 0;

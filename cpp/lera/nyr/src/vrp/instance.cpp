@@ -44,15 +44,16 @@ TimeUnit VRPInstance::DepartureTime(goc::Arc e, TimeUnit tf) const
 TimeUnit VRPInstance::ReadyTime(const GraphPath& p, TimeUnit t0) const
 {
 	CapacityUnit qq = q[0];
+	if (qq > Q) return INFTY;
 	TimeUnit t = t0;
 	for (int k = 0; k < (int)p.size()-1; ++k)
 	{
 		Vertex i = p[k], j = p[k+1];
 		if (!tau[i][j].Domain().Includes(t)) return INFTY;
 		t += tau[i][j](t);
+		if (q[j] > Q - qq) return INFTY;
 		qq += q[j];
 	}
-	if (epsilon_bigger(qq, Q)) return INFTY;
 	return t;
 }
 
@@ -157,7 +158,7 @@ void from_json(const json& j, VRPInstance& instance)
 	instance.horizon = Interval(0.0, instance.T);
 	//instance.horizon = j["horizon"];
 	instance.tw = vector<Interval>(j["time_windows"].begin(), j["time_windows"].end());
-	instance.Q = value_or_default(j, "vehicle_capacity", 1.0);
+	instance.Q = value_or_default(j, "vehicle_capacity", CapacityUnit{1});
 	instance.q = vector<CapacityUnit>(j["demands"].begin(), j["demands"].end());
 	if (has_key(j, "time_steps"))
 		instance.time_steps = vector<Interval>(j["time_steps"].begin(), j["time_steps"].end());
