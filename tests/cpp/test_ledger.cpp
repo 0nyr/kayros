@@ -791,8 +791,20 @@ void record_gates(const std::string &prune_record, const std::string &cut_record
     }
     expect(ex::parse_rational("-7/3") == frac(-7, 3), "rational -7/3");
 
-    // The prune record holds offer (6), branch, offer (4), close (from prune), close.
     std::string out;
+    {
+        const mpz_class fleet("18446744073709551617");
+        ex::Ledger ledger(two(false), fleet);
+        expect(ledger.offer({{1}, {2}}).accepted, "large fleet admits both singleton routes");
+        expect(ledger.close(0, {}, P({0, 2, 4}), {}).removed, "large fleet closes at the known optimum");
+        std::ostringstream record;
+        ledger.write(record);
+        expect(record.str().find("\nfleet " + fleet.get_str() + "\n") != std::string::npos, "lost original fleet in record");
+        const int status = run_verifier(record.str(), "large-fleet", &out);
+        expect(status == 0 && out.find("certified U=6 ") == 0, "verifier refused large-fleet record: " + out);
+    }
+
+    // The prune record holds offer (6), branch, offer (4), close (from prune), close.
     int code = run_verifier(prune_record, "prune", &out);
     expect(code == 0 && out.find("certified U=4 ") == 0, "verifier refused the prune record: " + out);
     {
