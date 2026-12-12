@@ -149,7 +149,7 @@ def test_compose_g_step_makes_fog_jump():
 # These replace the labeling's only decreasing-inner compositions
 # (reverse_instance and Merge use T - Id). Each breakpoint moves by ONE IEEE
 # subtraction: platform-stable, no epsilon logic, and attainment (the pointwise
-# value at a jump abscissa) is preserved by construction (section 13.1).
+# value at a jump abscissa) is preserved by construction.
 
 
 def test_flip_time_continuous():

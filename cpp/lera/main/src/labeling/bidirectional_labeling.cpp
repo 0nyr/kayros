@@ -9,6 +9,7 @@
 #include "bcp/pricing_problem.h"
 
 #include <climits>
+#include <limits>
 #include <algorithm>
 #include <cstdlib>
 #include <stdexcept>
@@ -247,6 +248,10 @@ BLBExecutionLog BidirectionalLabeling::Run(
 	lbl_[0].SetProblem(pp_);
 	lbl_[1].SetProblem(reverse_pricing_problem(pp_));
 	lbl_[0].t_m = lbl_[1].t_m = vrp_.T;
+	// Kayros: histograms of the processed labels for balance_time.
+	constexpr int balance_bins = 400;
+	vector<long long> balance_hist[2] = {vector<long long>(balance_bins, 0), vector<long long>(balance_bins, 0)};
+	auto balance_bin = [&](double t) { return std::max(0, std::min(balance_bins - 1, vrp_.T > 0 ? (int)(t / vrp_.T * balance_bins) : 0)); };
 	
 	// Determine level flags.
 	setup_labeling_level_flag(level);
@@ -303,6 +308,7 @@ BLBExecutionLog BidirectionalLabeling::Run(
 			if (MemoryMonitor::Exceeded()) { log.status = BLBStatus::MemoryLimitReached; break; }
 			lbl_[d].time_limit = time_limit - rolex.Peek(); // Set time limit.
 			auto P = lbl_[d].Run(&q[d], mlb_log[d]);
+			for (Label* l: P) ++balance_hist[d][balance_bin(d == 0 ? min(l->rw) : vrp_.T - min(l->rw))];
 			if (correcting)
 			{
 				merge_rolex.Reset().Resume();
@@ -315,7 +321,7 @@ BLBExecutionLog BidirectionalLabeling::Run(
 				for (Label* l: P)
 				{
 					if (correcting && l->duration.Empty()) continue;
-					insert_sorted(M[d][l->v].Insert(floor(l->q), {}), l, [] (Label* l, Label* m) { return l->min_cost < m->min_cost; });
+					insert_sorted(M[d][l->v].Insert(l->q, {}), l, [] (Label* l, Label* m) { return l->min_cost < m->min_cost; });
 				}
 			
 			// If iterative-merge is enabled, then try to merge.
@@ -352,6 +358,18 @@ BLBExecutionLog BidirectionalLabeling::Run(
 		}
 	}
 	
+	// Kayros: the smallest bin edge t with forward(<= t) >= backward(>= t).
+	{
+		long long total_b = 0, fwd = 0;
+		for (long long c: balance_hist[1]) total_b += c;
+		long long bwd = total_b;
+		balance_time = std::numeric_limits<double>::quiet_NaN();
+		for (int k = 0; k <= balance_bins; ++k)
+		{
+			if (fwd + bwd > 0 && fwd >= bwd) { balance_time = vrp_.T * k / balance_bins; break; }
+			if (k < balance_bins) fwd += balance_hist[0][k], bwd -= balance_hist[1][k];
+		}
+	}
 	// Last-edge merge.
 	// Kayros: a memory-tripped run must not start the merge tail.
 	if (pool_size() < solution_limit && rolex.Peek() < time_limit && log.status != BLBStatus::MemoryLimitReached)
@@ -473,7 +491,7 @@ void BidirectionalLabeling::IterativeMerge(Label* l, const MonodirectionalLabeli
 	{
 		if (run_deadline_.Reached()) break;
 		if (pool_size() >= solution_limit) break; // Do not exceed solution limit.
-		if (epsilon_bigger(demand_entry.first+l->q-vrp_.q[l->v], vrp_.Q)) break;
+		if (demand_entry.first > vrp_.Q - (l->q - vrp_.q[l->v])) break;
 		for (auto& m: demand_entry.second)
 		{
 			if (pool_size() >= solution_limit) break; // Do not exceed solution limit.
@@ -523,15 +541,15 @@ void BidirectionalLabeling::LastArcMerge(LBQueue& qf, const MonodirectionalLabel
 			if (tr_arc)
 				for (Label* m: entry.second)
 					if (trace::merge_bwd_suffix(m))
-						fprintf(stderr, "TRC LAM-WITNESS l=%s m=%s q_entry=%.1f m_min_cost=%.6f l_min_cost=%.6f P=%.6f sum=%.6f q_break=%d\n",
+						fprintf(stderr, "TRC LAM-WITNESS l=%s m=%s q_entry=%lld m_min_cost=%.6f l_min_cost=%.6f P=%.6f sum=%.6f q_break=%d\n",
 							trace::path_str(l).c_str(), trace::path_str(m).c_str(),
-							entry.first, m->min_cost, l->min_cost, pp_.P[l->v],
+							static_cast<long long>(entry.first), m->min_cost, l->min_cost, pp_.P[l->v],
 							m->min_cost+l->min_cost+pp_.P[l->v] + l->cut_cost - l->parent->cut_cost,
-							(int) epsilon_bigger(entry.first + l->q - vrp_.q[l->v], vrp_.Q));
-			if (epsilon_bigger(entry.first + l->q - vrp_.q[l->v], vrp_.Q))
+							(int) (entry.first > vrp_.Q - (l->q - vrp_.q[l->v])));
+			if (entry.first > vrp_.Q - (l->q - vrp_.q[l->v]))
 			{
-				if (tr_arc) fprintf(stderr, "TRC LAM-QBREAK l=%s v=%d q_entry=%.1f\n",
-					trace::path_str(l).c_str(), (int) ll.v, entry.first);
+				if (tr_arc) fprintf(stderr, "TRC LAM-QBREAK l=%s v=%d q_entry=%lld\n",
+					trace::path_str(l).c_str(), (int) ll.v, static_cast<long long>(entry.first));
 				break;
 			}
 			if (pool_size() >= solution_limit) break; // Do not exceed solution limit.
@@ -590,7 +608,7 @@ void BidirectionalLabeling::Merge(Label* l, Label* m)
 	}
 
 	Route r;
-	// The label window and its duration domain can differ at a rounded boundary. Clamp the evaluation to the domain before taking the minimum over departure choices. Master columns are priced separately with the binary64 reference fold.
+	// The label window and its duration domain can differ at a rounded boundary. Clamp the evaluation to the domain before taking the minimum over departure choices. Master columns are priced separately by the exact header.
 	auto duration_at = [](const Label* x, double t) {
 		t = std::max(min(dom(x->duration)), std::min(t, max(dom(x->duration))));
 		// Minimum over the departure-choice set (see

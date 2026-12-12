@@ -58,7 +58,7 @@ VRPInstance instance() {
     vrp.T = 10;
     vrp.horizon = {0.0, 10.0};
     vrp.Q = 100;
-    vrp.q = std::vector<double>(5, 0.0);
+    vrp.q.assign(5, 0);
     vrp.tw = std::vector<goc::Interval>(5, {0.0, 10.0});
     vrp.tau = Matrix<PWLFunction>(5, 5);
     vrp.pretau = Matrix<PWLFunction>(5, 5);

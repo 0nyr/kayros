@@ -38,10 +38,9 @@ namespace goc
 // primitives use the exact vertical semantics.
 bool step_exact_arithmetic();
 
-// Raised by PWLFunction::Inverse, on a step-carrying solve, on a
-// discontinuity that it cannot invert exactly: a downward value jump, a domain
-// gap or a decreasing function. Callers that know the arc add it to the
-// message. A jump-free solve never raises it.
+// Inverse requires contiguous, non-overlapping piece domains in either
+// arithmetic mode. Step-carrying solves also refuse a downward value jump
+// or a decreasing arrival. Callers that know the arc identify it in the error.
 class BareJumpError : public std::domain_error
 {
 public:

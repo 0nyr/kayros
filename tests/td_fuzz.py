@@ -1,4 +1,4 @@
-"""Random TD-instance generation for differential prover testing (M5.9).
+"""Random TD-instance generation for differential prover testing.
 
 The exact BPC prover is verified against the ILS heuristic on *random* small
 instances, the instance-level analogue of the ``pwlf_compare`` random-curve
@@ -26,12 +26,29 @@ from mamut_routing_lib.td import InstanceATFs, LoadedTDInstance, load_td_instanc
 # Rifki2020 = genuine value-jump ATFs (exercises the bug); the others are the
 # jump-free control that must stay sound.
 STEPWISE_POOL = [("Rifki2020", "n=10"), ("Rifki2020", "n=20")]
-JUMPFREE_POOL = [("Dabia2013", "n=25"), ("Solomon1987", "n=25")]
+JUMPFREE_POOL = [("Dabia2013", "n=25")]
+# This legacy TD source is available in some local trees. The pinned MAMUT
+# umbrella does not publish it, and the required CI data checkout omits it.
+OPTIONAL_JUMPFREE_POOL = [("Solomon1987", "n=25")]
 
 
 def instances_in(root: Path, family: str, size: str, problem: str = "TDVRPTW") -> list[Path]:
     d = Path(root) / family / problem / size  # family-first layout (library 0.13)
     return sorted(d.glob("*.vrp.json")) if d.is_dir() else []
+
+
+def fuzz_sources(root: Path, require_all: bool):
+    """Report source availability independently of the random choice of a stratum."""
+    paths = {(family, size): instances_in(root, family, size)
+             for family, size in STEPWISE_POOL + JUMPFREE_POOL + OPTIONAL_JUMPFREE_POOL}
+    missing = [key for key in STEPWISE_POOL + JUMPFREE_POOL if not paths[key]]
+    if require_all and missing:
+        raise ValueError(f"Missing required TDVRPTW fuzz sources {missing} under {root}")
+
+    def populated(pool):
+        return [(family, size, paths[family, size]) for family, size in pool if paths[family, size]]
+
+    return populated(STEPWISE_POOL), populated(JUMPFREE_POOL + OPTIONAL_JUMPFREE_POOL)
 
 
 def subsample(loaded: LoadedTDInstance, keep_customers: list[int], name: str) -> LoadedTDInstance:
@@ -77,7 +94,7 @@ def subsample(loaded: LoadedTDInstance, keep_customers: list[int], name: str) ->
 
 
 def random_case(rng: random.Random, root: Path, *, stepwise_prob: float = 0.7,
-                full_prob: float = 0.3):
+                full_prob: float = 0.3, sources=None):
     """A random instance: subsampled (k<=8) or, with ``full_prob``, the FULL
     source instance. Returns (family, size, name, LoadedTDInstance).
 
@@ -86,11 +103,11 @@ def random_case(rng: random.Random, root: Path, *, stepwise_prob: float = 0.7,
     while full n=10 instances misclosed): a fuzz round without full instances
     under-tests the labeling.
     """
-    pool = STEPWISE_POOL if rng.random() < stepwise_prob else JUMPFREE_POOL
-    family, size = rng.choice(pool)
-    paths = instances_in(root, family, size)
-    if not paths:
-        return None
+    stepwise, jumpfree = sources if sources is not None else fuzz_sources(root, require_all=False)
+    pool = stepwise if rng.random() < stepwise_prob else jumpfree
+    if not pool:
+        raise ValueError(f"The selected TDVRPTW fuzz stratum is empty under {root}")
+    family, size, paths = rng.choice(pool)
     src = rng.choice(paths)
     loaded = load_td_instance(src)
     n = loaded.instance.num_customers
@@ -103,11 +120,15 @@ def random_case(rng: random.Random, root: Path, *, stepwise_prob: float = 0.7,
     return family, size, name, subsample(loaded, keep, name)
 
 
-def run_ils(loaded: LoadedTDInstance, seed: int, tl: float):
-    """ILS feasible reference. Returns (checker-priced cost, routes)."""
+def _ils(loaded: LoadedTDInstance, seed: int, tl: float):
     from kayros.solve import Params, solve
 
-    sol = solve(loaded, Params(strategy="ils"), time_limit=tl, seed=seed)
+    return solve(loaded, Params(strategy="ils"), time_limit=tl, seed=seed)
+
+
+def run_ils(loaded: LoadedTDInstance, seed: int, tl: float):
+    """ILS feasible reference. Returns (checker-priced cost, routes)."""
+    sol = _ils(loaded, seed, tl)
     routes = [list(r) for r in sol.routes]
     return sol.cost, routes
 
@@ -125,7 +146,8 @@ def soundness(loaded: LoadedTDInstance, *, tl_ils: float = 5.0, tl_exact: float 
     Returns a dict with costs/status and booleans ``s1`` (cold <= ILS) and
     ``s2`` (cold == warm). ``sound`` is their conjunction.
     """
-    ils_cost, ils_routes = run_ils(loaded, seed=seed, tl=tl_ils)
+    sol = _ils(loaded, seed, tl_ils)
+    ils_cost, ils_routes = sol.cost, [list(r) for r in sol.routes]
     cold = run_exact(loaded, tl_exact)
     warm = run_exact(loaded, tl_exact, warm=ils_routes)
     # .get: a TL-hit solve (full-instance cases especially) carries no value.
@@ -134,8 +156,31 @@ def soundness(loaded: LoadedTDInstance, *, tl_ils: float = 5.0, tl_exact: float 
     s1 = not (cs == "Optimum" and cv > ils_cost + 1e-6)
     s2 = not (cs == "Optimum" and ws == "Optimum" and abs(cv - wv) > 1e-6)
     return {
-        "ils_cost": ils_cost, "ils_routes": ils_routes,
+        "ils_cost": ils_cost, "ils_exact_cost": sol.exact_cost, "ils_routes": ils_routes,
         "cold_status": cs, "cold_value": cv,
         "warm_status": ws, "warm_value": wv,
         "s1": s1, "s2": s2, "sound": s1 and s2,
+    }
+
+
+def claims(loaded: LoadedTDInstance, ils_exact_cost, ils_routes, *, tl_exact: float = 30.0) -> dict:
+    """The claims of kayros.exact.solve_exact on the case, cold and warm-started by the ILS routes.
+
+    (C1) a result with status "optimal" has an exact cost at most the exact cost of the ILS solution, and a certified dual bound equal to its cost.
+    (C2) when cold and warm are both "optimal", their certified values are equal, as rationals.
+    """
+    from kayros.exact import solve_exact
+
+    cold = solve_exact(loaded, time_limit=tl_exact)
+    warm = solve_exact(loaded, time_limit=tl_exact, initial_routes=ils_routes)
+
+    def ok(r):
+        return r.status != "optimal" or (r.exact_cost <= ils_exact_cost and r.certified_dual_bound == r.exact_cost)
+
+    c1 = ok(cold) and ok(warm)
+    c2 = not (cold.status == warm.status == "optimal" and cold.exact_cost != warm.exact_cost)
+    return {
+        "cold_status": cold.status, "cold_value": cold.exact_cost, "cold_reason": cold.termination_reason,
+        "warm_status": warm.status, "warm_value": warm.exact_cost, "warm_reason": warm.termination_reason,
+        "c1": c1, "c2": c2, "sound": c1 and c2,
     }

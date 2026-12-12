@@ -37,6 +37,8 @@ public:
 	bool unreachable_strengthened; // Indicates if the strengthened version of unreachable vertices is used.
 	bool sort_by_cost; // Indicate if the last level sorting by cost strategy is used.
 	bool correcting; // Indicates if the correcting step is executed.
+	// Kayros: the split time of the last Run, which the search offers to the exact split pass. It is the time t at which the processed forward labels with least ready time at most t are, for the first time, at least as many as the processed backward labels at a time at least t, both counted in 400 bins of [0, T] in the forward clock. NaN when the Run processed no label. Any value is sound for the exact pass, this one only balances its 2 halves.
+	double balance_time = 0;
 	
 	// Resolution level-specific parameters.
 	bool elementary_check_relaxation; // Indicates if dominance S(M) \subseteq S(L) should be ignored (heuristically).

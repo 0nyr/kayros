@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 from typing import Any, Callable
 
 from mamut_routing_lib.td import LoadedTDInstance
@@ -95,11 +96,25 @@ def _has_stepwise_atfs(loaded: LoadedTDInstance) -> bool:
     )
 
 
+def _fleet_limit(instance: Any) -> int:
+    """The fleet limit K for the bridge, -1 when the instance has none (num_vehicles None).
+
+    K = 0 passes through, so that the exact layer refuses it with its own message instead of reading it as no limit.
+    """
+    fleet = getattr(instance, "num_vehicles", None)
+    if fleet is None:
+        return -1
+    if fleet < 0:
+        raise ValueError(f"num_vehicles is {Decimal(int(fleet))}, outside the supported range of positive integers")
+    return int(fleet)
+
+
 def to_lera_payload(loaded: LoadedTDInstance) -> dict[str, Any]:
     """Build the normalized instance JSON consumed by the ``_lera`` bridge."""
     instance = loaded.instance
     atfs = loaded.atfs
     n = instance.num_customers
+    fleet = _fleet_limit(instance)
     nv = n + 2  # 0 = start depot, 1..n = customers, n+1 = end depot (copy of 0)
 
     # TDVRP instances carry no time windows: trivial-TW encoding maps
@@ -137,13 +152,14 @@ def to_lera_payload(loaded: LoadedTDInstance) -> dict[str, Any]:
         arcs[i2][j2] = 1
         travel_times[i2][j2] = pieces
 
-    # Raw MAMUT data for the bridge's binary64 reference fold.
+    # Raw MAMUT data for the bridge's exact evaluation of the master columns.
     # Lera's preprocessing mutates travel_times/time_windows in place and
     # the tau pieces store y-x (whose re-addition is not bit-exact), so the
-    # reference fold gets the untouched ATF breakpoints verbatim.
+    # exact evaluation gets the untouched ATF breakpoints verbatim.
     mamut_raw = {
         "num_customers": n,
-        "num_vehicles": int(getattr(instance, "num_vehicles", -1) or -1),
+        # Large JSON numbers can become binary64 before the bridge reads them.
+        "num_vehicles": str(Decimal(fleet)) if fleet > 2**63 - 1 else fleet,
         "vehicle_capacity": int(instance.vehicle_capacity),
         "horizon": [float(atfs.horizon[0]), float(atfs.horizon[1])],
         "has_time_windows": tws is not None,
@@ -165,8 +181,8 @@ def to_lera_payload(loaded: LoadedTDInstance) -> dict[str, Any]:
         "nb_vertices": nv,
         "start_depot": 0,
         "end_depot": n + 1,
-        "nb_vehicles": int(getattr(instance, "num_vehicles", -1) or -1),
-        "vehicle_capacity": float(instance.vehicle_capacity),
+        "nb_vehicles": min(n, fleet),
+        "vehicle_capacity": int(instance.vehicle_capacity),
         "horizon": horizon,
         "time_windows": time_windows,
         "demands": demands,
@@ -189,11 +205,12 @@ def solve_duration(
     initial_routes: list[list[int]] | None = None,
     memory_limit_mb: float | None = None,
     verify_final_mask: int = 0,
+    exact_forward_cap: float = 300.0,
+    exact_short_cap_ratio: float = 0.125,
 ) -> dict[str, Any]:
-    """Return the bridge's numerical search record, using its native vertex numbering.
+    """Return the bridge's search record, using its native vertex numbering.
 
-    The BPC's termination, floating-point bounds and pricing counters are diagnostic.
-    The public API checks the incumbents under the selected family profile.
+    The status Optimum of exact_log means that the ledger of the exact layer is certified (block "ledger", whose "record" the verifier replays). The floating-point bounds and the pricing counters are diagnostic. The public API (kayros.exact.solve_exact) checks the incumbents under the family profile and gates the claim against the library checker.
     """
     try:
         from kayros import _lera
@@ -212,6 +229,8 @@ def solve_duration(
         "solution_limit": solution_limit,
         "stepwise": stepwise,
         "verify_final_mask": verify_final_mask,
+        "exact_forward_cap": float(exact_forward_cap),
+        "exact_short_cap_ratio": float(exact_short_cap_ratio),
         "memory_limit_mb": (
             _auto_memory_limit_mb() if memory_limit_mb is None else float(memory_limit_mb)
         ),

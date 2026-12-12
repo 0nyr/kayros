@@ -20,12 +20,15 @@ the Rifki2020 trees of the benchmark store and are skipped without them.
 """
 
 import json
+from fractions import Fraction
+from pathlib import Path
 
 import pytest
-from mamut_routing_lib.td import load_td_instance
+from mamut_routing_lib.td import InstanceATFs, LoadedTDInstance, NDCPWLF, load_td_instance
+from mamut_routing_lib.td.models import BenchmarkInstanceTDVRPTW
 
 from conftest import family_instances
-from exact_reference import assert_value_close, exact_duration_cost
+from exact_reference import assert_exact_value, exact_duration_cost
 
 ENUMERATED_ROOT_LP = 4193.857142857141
 
@@ -66,6 +69,7 @@ def _assert_clean_pricing(result: dict) -> None:
     for counter in INTEGRITY_COUNTERS:
         assert integrity[counter] == 0, f"{counter} = {integrity[counter]}"
     assert result["checker_infeasible_columns"] == 0
+    assert result["exact_master"]["rejected_candidates"] == 0
 
 
 @pytest.mark.parametrize("instance_path", RIFKI30_10, ids=lambda p: "Rifki-30-n10")
@@ -93,8 +97,7 @@ def test_stepwise_closures_leave_no_column_behind(instance_path, optimum) -> Non
     assert result["exact_log"]["status"] == "Optimum"
     assert result["value"] == pytest.approx(optimum, abs=1e-6)
     routes = [r[1:-1] for r in routes_to_mamut(result["routes"], loaded.instance.num_customers)]
-    # The master currently sums binary64 column costs.
-    assert_value_close(result["value"], exact_duration_cost(loaded.instance, loaded.atfs, routes))
+    assert_exact_value(result, exact_duration_cost(loaded.instance, loaded.atfs, routes))
     counters = result["pricing_counters"]
     assert counters["verify_final_runs"] > 0
     assert counters["verify_final_catches"] == 0
@@ -119,3 +122,29 @@ def test_jump_free_solve_reports_clean_pricing_and_covered_closures(instance_pat
     # Near-zero columns ride along with productive passes on jump-free solves,
     # so duplicates are legitimate there. Phantoms are not.
     _assert_clean_pricing(result)
+
+
+@pytest.mark.parametrize("with_return_jump", [False, True])
+@pytest.mark.parametrize("initial_routes", [None, [[1]]], ids=["cold", "seeded"])
+def test_narrow_arrival_survives_public_preprocessing(with_return_jump, initial_routes) -> None:
+    from kayros.exact import solve_exact
+
+    d = 2.0**-21
+    deadline = 4 + 8*d
+    outbound = NDCPWLF([0, 1, 1+d, 3, 8], [1, 2, 4+d, 4+16*d, 9])
+    inbound = NDCPWLF([0, 6, 6, 8], [0, 6, 7, 9]) if with_return_jump else NDCPWLF([0, 8], [0, 8])
+    name = "narrow-continuous-arrival"
+    instance = BenchmarkInstanceTDVRPTW(
+        instance_name=name, instance_origin="Blauth2024", benchmark_name="Blauth2024",
+        num_customers=1, num_vehicles=1, vehicle_capacity=1, coordinates=[(0, 0), (1, 0)],
+        demands=[0, 1], service_times=[0, 0], time_windows=[(1.75, 8), (0, deadline)],
+        horizon=(0, 8), fleet_fixed_cost=0, td={"model": "atf-ndcpwlf", "atf_path": "toy.atf.json"},
+    )
+    atfs = InstanceATFs(name, "Blauth2024", (0, 8), 1, {(0, 1): outbound, (1, 0): inbound})
+    loaded = LoadedTDInstance(instance, atfs, Path("synthetic.vrp.json"), None)
+    # The latest feasible departure interpolates deadline on the shallow third
+    # segment. Its slope is less than one, so duration decreases to this point.
+    latest = Fraction(29, 15) + Fraction(8, 15) * Fraction(d)
+    result = solve_exact(loaded, time_limit=15, initial_routes=initial_routes)
+    assert result.status == "optimal"
+    assert result.exact_cost == Fraction(deadline) - latest

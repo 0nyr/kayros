@@ -1,6 +1,5 @@
 // The kernel keeps every slope it computes and merges adjacent pieces only
-// when their slopes are exactly equal (rows P6 of the M2 inventory and the
-// AddPiece tolerance of the s139 residual experiment).
+// when their slopes are exactly equal (no tolerance in AddPiece).
 #include "goc/math/pwl_function.h"
 
 #include <cmath>

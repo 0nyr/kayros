@@ -5,6 +5,7 @@
 //
 
 #include "preprocess/preprocess_capacity.h"
+#include "nyr/vrp/types.h"
 #include "preprocess/preprocess_utils.h"
 
 using namespace std;
@@ -17,12 +18,12 @@ void preprocess_capacity(json& instance)
 {
 	clog << " - Capacity" << endl;
 	
-	double Q = instance["vehicle_capacity"];
-	vector<double> q = instance["demands"];
+	const nyr::CapacityUnit Q = instance["vehicle_capacity"];
+	const vector<nyr::CapacityUnit> q = instance["demands"];
 	Digraph D = instance;
 	for (Vertex i: D.Vertices())
 		for (Vertex j: D.Successors(i))
-			if (epsilon_bigger(q[i]+q[j], Q))
+			if (q[j] > Q - q[i])
 				remove_arc(instance, i, j);
 }
 } // namespace
