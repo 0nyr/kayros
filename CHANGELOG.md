@@ -2,7 +2,7 @@
 
 All notable changes to KAYROS are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Certificate semantics and benchmark provenance are documented in `README.md` and `cpp/lera/NOTICE.md`.
 
-## [1.8.0] (release candidate)
+## [1.8.0] (2026-12-15)
 
 Versions 1.1.0 through 1.7.1 could miss improving routes on instances with stepwise travel times and report a node bound above its true value. Recompute bounds and certificates obtained on those instances before relying on them. This release also changes how `kayros.lera.solve_duration` reports results on every family. Only a complete independent check under `mamut-routing-lib==0.11.0` can establish a global Duration optimum.
 

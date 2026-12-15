@@ -1,8 +1,6 @@
 cff-version: 1.2.0
 title: KAYROS
-message: >-
-  If you use KAYROS, please cite it using the metadata
-  from this file.
+message: "If you use KAYROS, please cite it using the metadata from this file."
 type: software
 authors:
   - given-names: Florian
@@ -25,15 +23,7 @@ authors:
 url: "https://github.com/0nyr/kayros"
 repository-code: "https://github.com/0nyr/kayros"
 abstract: >-
-  KAYROS is an exact and anytime solver for duration-minimization
-  time-dependent vehicle routing problems, including TDVRPTW and TDVRP.
-  It combines a C++23 and pybind11 optimization core with an exact
-  non-decreasing continuous piecewise-linear arrival-time engine,
-  checker-refereed route pricing, a time-dependent iterated local
-  search as the anytime heuristic, and an audited branch-price-and-cut
-  exact component issuing checker-exact optimality certificates for
-  the canonical MAMUT-routing benchmark families. Every run ends with
-  an honest verdict: optimum, time limit, or resource limit.
+  KAYROS solves time-dependent vehicle routing problems with and without time windows. It combines an anytime heuristic with branch-price-and-cut search. Version 1.8.0 checks returned Duration solutions with mamut-routing-lib 0.11.0. On instances with up to 10 customers, independent route enumeration and subset dynamic programming can certify a global optimum under this checker.
 keywords:
   - time-dependent vehicle routing problem
   - TDVRPTW
@@ -51,3 +41,4 @@ keywords:
   - research software
 license: MIT
 version: "1.8.0"
+date-released: "2026-12-15"

@@ -117,7 +117,7 @@ On some Rifki2020 routes the historical checker rounds a ready time past a jump.
 
 Most recent first. See the [changelog](CHANGELOG.md) for the evidence behind each entry.
 
-- **1.8.0** repairs stepwise pricing, checks final solutions and requires independent verification for optimality metadata.
+- **1.8.0** (2026-12-15). Repairs stepwise pricing, checks final solutions and requires independent verification for optimality metadata.
 - **1.7.1** (2026-11-12). Documentation, tests and packaging metadata only. Solver behaviour and results are identical to 1.7.0.
 - **1.7.0** (2026-11-11). Repairs two defects under which the exact component could close above the optimum: a partial-dominance step inherited from the upstream branch-price-and-cut code, and the addition of a scalar point to a duration function. The lower bound reported at a limit no longer ignores an interrupted branch. Label correction is repaired and on by default, branching is reproducible, and Exact pricing is faster (near-zero reduced-cost columns, cut-blind dominance at the heuristic elementarity level, a packed dominance filter, link-time optimization).
 - **1.6.1** (2026-10-14). Requires `mamut-routing-lib>=0.6.0,<0.12`, the checker versions that implement the `td-fold/1` contract of KAYROS.
