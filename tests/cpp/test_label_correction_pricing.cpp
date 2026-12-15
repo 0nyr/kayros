@@ -101,7 +101,8 @@ int main() {
             // labeling still prices paths using the arcs between vertices.
             auto vrp = instance(0);
             vrp.arr[0][0] = PWLFunction();
-            BidirectionalLabeling labeling(vrp, std::nullopt);
+            const std::optional<TDNGRoutesParams> ng = std::nullopt;
+            BidirectionalLabeling labeling(vrp, ng);
             PricingProblem problem;
             problem.A = {{1, 2}};
             problem.P = {0.0, 2.5, 2.75, 2.25, 3.0, 0.0};
