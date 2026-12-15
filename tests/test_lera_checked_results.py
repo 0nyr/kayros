@@ -193,3 +193,25 @@ def test_legacy_client_only_accepts_verified_result(monkeypatch, disabled, misma
         else:
             assert _legacy_checker_value(record) == 3.0
     assert optimality_metadata(saved) is None
+
+
+@pytest.mark.parametrize("kind,name,paths,value", [
+    ("TDVRP", "Rifki-17", [[7, 4, 10, 6, 1], [3, 8, 9], [2, 5]], 4039.0),
+    ("TDVRPTW", "Rifki-8", [[7, 4, 3, 6], [5, 9, 10], [2, 8, 1]], 3903.0000000000073),
+])
+def test_checker_valid_near_ties_do_not_certify(monkeypatch, kind, name, paths, value):
+    """Replay the observed incumbents regardless of the LP backend's tie breaking."""
+    from conftest import benchmarks_root, require_benchmarks
+    from mamut_routing_lib.td import load_td_instance
+
+    require_benchmarks()
+    path = benchmarks_root() / kind / "Rifki2020" / "n=10" / f"{name}.vrp.json"
+    loaded = load_td_instance(path, verify_sha256=True)
+    _native(monkeypatch, _result(value, [[0, *route, 11] for route in paths]))
+    result = solve_duration(loaded, verification_time_limit_s=900)
+    assert result["value"] == value
+    assert result["exact_log"]["search_status"] == "Optimum"
+    for record in (result, json.loads(json.dumps(result, allow_nan=False))):
+        _uncertified(record, "objective_disagreement")
+        assert record["exact_log"]["status"] == "Unverified"
+        assert _legacy_checker_value(record) is None

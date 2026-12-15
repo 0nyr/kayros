@@ -22,6 +22,8 @@ When the arrival function cannot be reconstructed, the pool retains the priced p
 
 ### Known limitations
 
+The native LP solver and pricing algorithm use numerical tolerances. They can treat two visit orders as tied even when the checker assigns them slightly different binary64 costs. On the archived 10-customer panel, cold CPLEX returned 4039.0 instead of 4038.999999999999 on TDVRP Rifki-17. Both cold backends returned 3903.0000000000073 instead of 3903.0000000000036 on TDVRPTW Rifki-8. These differences are 2 and 8 units in the last place. In each case independent verification rejected the higher cost and returned a feasible solution without a bound. The verifier requires exact equality even below the search tolerance.
+
 At a jump, binary64 rounding in the historical checker can move a ready time past the step. On 6 Rifki2020 instances the resulting route costs differed from evaluation at the exact step by 1 to 12. The checker defines the objective for this release. These certificates do not transfer to another evaluation profile.
 
 On Poryos2026, pricing can flatten travel-time slopes below 1e-6. In earlier cold runs on the 25-customer Tokyo hybrid instance with moderate congestion, the largest observed discrepancies in route duration were 0.03973 with asymmetric labeling and 0.07693 with symmetric labeling. A zero integrity counter cannot rule out this error. The stepwise repair leaves that issue open.

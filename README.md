@@ -101,6 +101,10 @@ KAYROS combines a heuristic solver with a branch-price-and-cut search.
 
 ### Numerical limitations
 
+The jump repair prevents preprocessing from replacing a discontinuity with a narrow slope. The LP solver and pricing still use tolerances. They can overlook an improvement of a few units in the last place when the checker computes different binary64 totals for two visit orders. If independent verification finds a cheaper solution, the original incumbent remains `feasible` with reason `objective_disagreement`. There is no tolerance for certification.
+
+The planned 2.0 exact profile uses rational arithmetic for route evaluation and objective comparison. This removes dependence on floating-point summation order and resolves which side of a jump a ready time falls on. Search tolerances alone cannot establish optimality under that profile.
+
 On some Rifki2020 routes the historical checker rounds a ready time past a jump. Verification uses the historical cost even when a different profile gives a smaller value. On Poryos2026, shallow slopes can be flattened in pricing. This error can escape the integrity counters. Recompute bounds independently before using them. See the [changelog](CHANGELOG.md) for measured discrepancies.
 
 ## Build options
