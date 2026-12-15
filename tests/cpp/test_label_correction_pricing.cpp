@@ -13,6 +13,17 @@ using namespace goc;
 using namespace nyr;
 using namespace solver;
 
+namespace solver {
+struct CorrectionInvariantTest {
+    static void DisableReconstruction(BidirectionalLabeling& labeling) {
+        // Leave the two directional labeling instances intact.
+        labeling.vrp_.arr[0][0] = PWLFunction();
+        if (!labeling.vrp_.BestDurationRoute({0, 1, 5}).path.empty())
+            throw std::runtime_error("Expected reconstruction to fail");
+    }
+};
+}
+
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
@@ -100,9 +111,9 @@ int main() {
             // Break only the initial function of BestDurationRoute. The
             // labeling still prices paths using the arcs between vertices.
             auto vrp = instance(0);
-            vrp.arr[0][0] = PWLFunction();
             const std::optional<TDNGRoutesParams> ng = std::nullopt;
             BidirectionalLabeling labeling(vrp, ng);
+            CorrectionInvariantTest::DisableReconstruction(labeling);
             PricingProblem problem;
             problem.A = {{1, 2}};
             problem.P = {0.0, 2.5, 2.75, 2.25, 3.0, 0.0};
@@ -111,8 +122,10 @@ int main() {
             problem.S = {cut};
             problem.sigma = {-0.5};
             std::vector<goc::Route> routes;
-            labeling.Run(problem, &routes, LabelingLevel::Exact);
-            require(!routes.empty() && labeling.empty_route_reconstructions == (long long)routes.size(),
+            const auto log = labeling.Run(problem, &routes, LabelingLevel::Exact);
+            require(log.status == BLBStatus::Finished, "Pricing interrupted before reconstruction");
+            require(!routes.empty(), "Expected negative routes despite failed reconstruction");
+            require(labeling.empty_route_reconstructions == (long long)routes.size(),
                     "Every failed reconstruction must be counted");
             require(labeling.last_pool_durations.size() == routes.size(), "Pool durations must remain aligned");
             for (const auto& route : routes)
