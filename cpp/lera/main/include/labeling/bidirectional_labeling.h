@@ -103,6 +103,8 @@ public:
 	// (1.8.0) Merge-time (labeling) duration of each route of the R of the last
 	// Run, in the same order. Read by the bridge integrity counters only.
 	std::vector<double> last_pool_durations;
+	// Total across all passes, including near-zero candidates.
+	long long empty_route_reconstructions = 0;
 	int last_near_count;
 
 	BidirectionalLabeling(

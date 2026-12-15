@@ -96,6 +96,28 @@ double oracle(const PricingProblem& problem, int seed) {
 
 int main() {
     try {
+        {
+            // Break only the initial function of BestDurationRoute. The
+            // labeling still prices paths using the arcs between vertices.
+            auto vrp = instance(0);
+            vrp.arr[0][0] = PWLFunction();
+            BidirectionalLabeling labeling(vrp, std::nullopt);
+            PricingProblem problem;
+            problem.A = {{1, 2}};
+            problem.P = {0.0, 2.5, 2.75, 2.25, 3.0, 0.0};
+            SubsetRowCut cut;
+            cut.set(1).set(2).set(3);
+            problem.S = {cut};
+            problem.sigma = {-0.5};
+            std::vector<goc::Route> routes;
+            labeling.Run(problem, &routes, LabelingLevel::Exact);
+            require(!routes.empty() && labeling.empty_route_reconstructions == (long long)routes.size(),
+                    "Every failed reconstruction must be counted");
+            require(labeling.last_pool_durations.size() == routes.size(), "Pool durations must remain aligned");
+            for (const auto& route : routes)
+                require(route.duration == goc::INFTY && route_reduced_cost(route.path, problem, 0) < -1e-6,
+                        "A failed reconstruction must preserve the priced path for the checker");
+        }
         int calls = 0;
         long long corrected = 0;
         for (bool arithmetic : {false, true}) {

@@ -452,13 +452,22 @@ BLBExecutionLog BidirectionalLabeling::Run(
 	// work on a doomed run once the TL fired — cut the tail. The routes
 	// lost here would never be used: the caller terminates on the TL.
 	auto reprice_into_R = [&](const Route& r) {
+		// An unresolved pool placeholder has no path to reconstruct.
+		if (r.path.size() < 3) return;
 		// Compute r actual duration (nyr::RouteDuration -> goc::Route).
 		auto best = vrp_.BestDurationRoute(r.path);
 		// M13.0 trace: fate of the merge target through the pool repricing.
 		if (trace::merge_on() && r.path == trace::merge_target())
 			fprintf(stderr, "TRC POOL-EXIT path_len=%zu pool_dur=%.6f best_dur=%.6f best_empty=%d\n",
 				r.path.size(), r.duration, best.value, (int) best.path.empty());
-		R->push_back(Route(best.path, best.t0, best.value));
+		// A failed arrival composition must still reach the checker. Keep
+		// the pool path and mark the reconstructed duration as unavailable.
+		if (best.path.empty()) {
+			++empty_route_reconstructions;
+			R->emplace_back(r.path, 0.0, INFTY);
+		} else {
+			R->emplace_back(best.path, best.t0, best.value);
+		}
 		last_pool_durations.push_back(r.duration);
 	};
 	if (step_pool_)

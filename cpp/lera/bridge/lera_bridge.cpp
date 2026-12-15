@@ -191,7 +191,8 @@ std::string solve_duration_json(const std::string& payload, const SolveParams& p
     bcp.on_bound = [&](Duration elapsed, double bound, const std::string& source) {
         nlohmann::json entry = {{"event", source == "search_closed" ? "search_closed" : (source == "search_terminated" ? "search_terminated" : "global_bound")},
             {"time", elapsed.Amount(DurationUnit::Seconds)}, {"source", source},
-            {"global_lb", bound > -INFTY && bound < INFTY ? nlohmann::json(bound) : nlohmann::json(nullptr)},
+            {"certified", false}, {"global_lb", nullptr},
+            {"search_global_lb", bound > -INFTY && bound < INFTY ? nlohmann::json(bound) : nlohmann::json(nullptr)},
             {"exact_pricing", {{"calls", exact_calls}, {"finished", exact_finished}}}};
         entry["closure_census"] = closure_census();
         if (params.on_event) params.on_event(entry.dump());
@@ -542,13 +543,7 @@ std::string solve_duration_json(const std::string& payload, const SolveParams& p
             const auto& r = R[route_index];
             if (bcp.deadline.Reached()) break;
             if (MemoryMonitor::Exceeded()) break; // kayros (M13.2)
-            // Lera's solution pool holds an empty-path INFTY placeholder for
-            // merge candidates whose duration never resolved (Route({}, 0,
-            // INFTY) in AddSolution); pool repricing can emit it. It is not a
-            // column (no customers, INFTY value, never improving), so it is
-            // skipped rather than certified — the loud-fail below is for real
-            // routes the checker rejects.
-            if (r.path.size() < 3) continue;
+            if (r.path.size() < 3) throw std::logic_error("Invalid priced route from the labeling pool");
             if (!column_keys.insert(path_key(r.path)).second) {
                 ++duplicate_columns;
                 if (priced_negative && integrity_pp) {
@@ -588,9 +583,11 @@ std::string solve_duration_json(const std::string& payload, const SolveParams& p
                 const double rc = checker_reduced_cost(r.path, ev.duration, *integrity_pp);
                 if (rc > integrity_eps) { ++phantom_columns; max_phantom_reduced_cost = std::max(max_phantom_reduced_cost, rc); }
                 if (integrity_verifying && rc < -integrity_eps) ++verify_negative_columns;
-                const double route_gap = std::abs(r.duration - ev.duration);
-                if (route_gap > integrity_eps) { ++route_duration_mismatches; max_route_duration_gap = std::max(max_route_duration_gap, route_gap); }
-                if (r.duration < ev.duration - integrity_eps) ++route_duration_below;
+                if (r.duration != INFTY) {
+                    const double route_gap = std::abs(r.duration - ev.duration);
+                    if (route_gap > integrity_eps) { ++route_duration_mismatches; max_route_duration_gap = std::max(max_route_duration_gap, route_gap); }
+                    if (r.duration < ev.duration - integrity_eps) ++route_duration_below;
+                }
                 if (integrity_pool && route_index < integrity_pool->size()) {
                     const double gap = ev.duration - (*integrity_pool)[route_index];
                     if (gap > integrity_eps) { ++labeling_below_checker; max_labeling_gap = std::max(max_labeling_gap, gap); }
@@ -835,6 +832,7 @@ std::string solve_duration_json(const std::string& payload, const SolveParams& p
     // (1.8.0) See the comment at the declaration of the counters.
     result["pricing_integrity"] = {
         {"epsilon", integrity_eps},
+        {"empty_route_reconstructions", lbl.empty_route_reconstructions},
         {"phantom_columns", phantom_columns}, {"phantom_duplicates", phantom_duplicates},
         {"max_phantom_reduced_cost", max_phantom_reduced_cost},
         {"labeling_below_checker_columns", labeling_below_checker}, {"max_labeling_below_checker", max_labeling_gap},

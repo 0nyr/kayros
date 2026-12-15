@@ -67,6 +67,8 @@ struct SolveParams {
     // routes}); the same records are also collected in the result's
     // "incumbents" array. Keep it cheap — the solve blocks on it.
     std::function<void(const std::string& incumbent_json)> on_incumbent;
+    // The search estimate is diagnostic only. Events carry certified=false,
+    // global_lb=null and the raw estimate in search_global_lb.
     std::function<void(const std::string&)> on_event;
 };
 

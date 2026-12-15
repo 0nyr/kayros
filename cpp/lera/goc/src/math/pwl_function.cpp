@@ -75,7 +75,7 @@ PWLFunction::PWLFunction(
     #ifndef NDEBUG
     // Check if breakpoints are sorted and unique
     for (size_t i = 1; i < breakpoints.size(); ++i) {
-        if (epsilon_smaller_equal(breakpoints[i], breakpoints[i-1])) {
+        if (breakpoints[i] <= breakpoints[i-1]) {
             throw invalid_argument("Breakpoints must be sorted and unique.");
         }
     }
@@ -115,11 +115,13 @@ void PWLFunction::AddPiece(const LinearFunction& piece)
     // jump and inflating the merged piece's image with the whole jump span.
     if (!pieces_.empty() && !pieces_.back().is_vertical() && !piece.is_vertical())
     {
-        if (epsilon_equal(pieces_.back().domain.right, piece.domain.left))
+        if (pieces_.back().domain.right == piece.domain.left)
         {
             double right_val = pieces_.back().Value(max(dom(pieces_.back())));
             double left_val = piece.Value(min(dom(piece)));
-            is_continuation_of_last_piece = epsilon_equal(left_val, right_val) && (pieces_.back().domain.IsPoint() || epsilon_equal(pieces_.back().slope, piece.slope));
+            const auto& previous = pieces_.back();
+            is_continuation_of_last_piece = epsilon_equal(left_val, right_val)
+                && (previous.domain.left == previous.domain.right || epsilon_equal(previous.slope, piece.slope));
         }
     }
     
@@ -241,7 +243,12 @@ double PWLFunction::Value(double x) const
             if (epsilon_bigger(p.domain.left, x)) break;
             if (!p.domain.Includes(x)) continue;
             if (p.is_vertical()) return p.intercept; // attained value at the jump
-            if (!first) first = &p;
+            // Near a narrow segment the tolerance can cover the entire
+            // segment. Prefer actual containment over extrapolating its
+            // neighbour, or extrapolating the narrow segment itself.
+            if (!first || (x > first->domain.right && p.domain.left <= x && x <= p.domain.right
+                    && (first->domain.IsPoint() || p.domain.IsPoint())))
+                first = &p;
         }
         if (first) return first->Value(x);
     }
@@ -493,9 +500,7 @@ PWLFunction PWLFunction::Inverse() const
             // inverse that is too large on the image of the piece.
             // On a jump-free solve nothing changes: the input has no declared
             // step, a gap between consecutive pieces is a residue of the
-            // construction of the function (up to about 1e-3 on the Poryos2026
-            // road-graph instances), and the historical arithmetic is kept bit
-            // for bit.
+            // construction of the function. Keep the historical rule here.
             const double gap = yl - ys.back();
             if (step_exact_arithmetic())
             {
@@ -508,7 +513,7 @@ PWLFunction PWLFunction::Inverse() const
                     throw BareJumpError("PWLFunction::Inverse: downward value jump", xl, ys.back(), yl);
             }
         }
-        else if (step_exact_arithmetic() && epsilon_bigger(xl, xs.back()))
+        else if (step_exact_arithmetic() && xl > xs.back())
             throw BareJumpError("PWLFunction::Inverse: domain gap", xl, ys.back(), yl);
         xs.push_back(xr); ys.push_back(yr);
     }
@@ -675,7 +680,7 @@ bool PWLFunction::check_normalization() const {
             return false;
         }
         // Check that adjascent domains are of increasing values
-        if (epsilon_smaller_equal(pieces_[i].domain.right, pieces_[i-1].domain.left))
+        if (pieces_[i].domain.right <= pieces_[i-1].domain.left)
         {
             std::cerr << "PWLFunction::check_normalization: pieces have non-increasing domains "
                         << pieces_[i-1].domain << " and " << pieces_[i].domain 
@@ -688,7 +693,7 @@ bool PWLFunction::check_normalization() const {
     // Check that no piece is the continuation of the previous piece.
     for (size_t i = 1; i < pieces_.size(); ++i)
     {
-        if (epsilon_equal(pieces_[i-1].domain.right, pieces_[i].domain.left) &&
+        if (pieces_[i-1].domain.right == pieces_[i].domain.left &&
             epsilon_equal(pieces_[i-1].Value(pieces_[i-1].domain.right), pieces_[i].Value(pieces_[i].domain.left)) &&
             epsilon_equal(pieces_[i-1].slope, pieces_[i].slope))
         {   
