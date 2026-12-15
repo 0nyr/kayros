@@ -88,6 +88,8 @@ The exact component reads `KAYROS_BPC_*` environment variables, meant for experi
 
 The native search polls a resident memory limit. The default adds about 80% of available memory to current use and accounts for the cgroup limit. A positive `memory_limit_mb` also applies to the verifier, while 0 disables the guard. Polling can overshoot. Search interruptions leave any checked incumbent uncertified.
 
+Use separate processes for concurrent solves. The stepwise arithmetic mode and memory monitor are shared across a process. Avoid calling `solve_duration` from its own callbacks.
+
 ## Design
 
 KAYROS combines a heuristic solver with a branch-price-and-cut search.
