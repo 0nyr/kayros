@@ -7,6 +7,8 @@ integer problem only. It says nothing about a particular node or relaxation.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import time
 from typing import Any
@@ -37,8 +39,18 @@ def _check_time(deadline: float) -> None:
         raise _Unverified("time_limit")
 
 
+def _check_memory(limit_mb: float | None) -> None:
+    if limit_mb:
+        from . import _read_own_rss_bytes
+
+        rss = _read_own_rss_bytes()
+        if rss is None or rss >= limit_mb * 1048576:
+            raise _Unverified("memory_limit")
+
+
 def _enumerate_routes(
-    loaded: LoadedTDInstance, report: dict[str, Any], deadline: float, node_limit: int
+    loaded: LoadedTDInstance, report: dict[str, Any], deadline: float, node_limit: int,
+    memory_limit_mb: float | None = None,
 ) -> list[dict[int, tuple[float, _Path]]]:
     """Reuse the checker's ready-time function for each elementary prefix."""
     inst = loaded.instance
@@ -68,6 +80,8 @@ def _enumerate_routes(
             if next_load > inst.vehicle_capacity:
                 continue
             _check_time(deadline)
+            if report["nodes"] % 256 == 0:
+                _check_memory(memory_limit_mb)
             if report["nodes"] >= node_limit:
                 raise _Unverified("node_limit")
             report["nodes"] += 1
@@ -101,7 +115,8 @@ def _enumerate_routes(
 
 
 def _partition(
-    groups: list[dict[int, tuple[float, _Path]]], fleet: int, deadline: float
+    groups: list[dict[int, tuple[float, _Path]]], fleet: int, deadline: float,
+    memory_limit_mb: float | None = None,
 ) -> tuple[float, _Partition]:
     """Minimize the ordered binary64 sum, including the declared fleet limit.
 
@@ -111,6 +126,7 @@ def _partition(
     """
     states: dict[tuple[int, int], tuple[float, _Partition]] = {(0, 0): (0.0, ())}
     for i, group in enumerate(groups):
+        _check_memory(memory_limit_mb)
         following = states.copy()
         for (covered, used), (total, routes) in states.items():
             _check_time(deadline)
@@ -153,6 +169,25 @@ def _incumbent(
     return routes
 
 
+def _binding(
+    loaded: LoadedTDInstance, result: dict[str, Any], initial_routes: list[list[int]] | None = None
+) -> str:
+    """Identify the mathematical input and checked candidate independently of file paths."""
+    inst, atfs = loaded.instance, loaded.atfs
+    if (result.get("objective", "Duration") != "Duration"
+            or result.get("instance_name", inst.instance_name) != inst.instance_name):
+        raise _Unverified("context_mismatch")
+    data = (
+        "Duration", mamut_routing_lib.__version__, type(inst).__name__,
+        inst.model_dump(mode="json"), atfs.instance_name, atfs.benchmark_name,
+        atfs.horizon, atfs.num_customers,
+        [(i, j, arc.xs, arc.ys) for (i, j), arc in sorted(atfs.arcs.items())],
+        _incumbent(result, initial_routes, inst.num_customers), result["value"],
+    )
+    encoded = json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
 def _replay(loaded: LoadedTDInstance, routes: list[list[int]], value: float) -> None:
     solution = BenchmarkSolution(instance_name=loaded.instance.instance_name, routes=routes, cost=value)
     checked = check_td_solution(loaded, solution)
@@ -167,11 +202,14 @@ def verify_duration(
     initial_routes: list[list[int]] | None = None,
     time_limit_s: float = 60.0,
     node_limit: int = 30_000_000,
+    memory_limit_mb: float | None = None,
 ) -> dict[str, Any]:
     """Verify a global optimum by exhaustive enumeration and ordered partitioning.
 
     The time budget is separate from the solver's and checked between checker
     operations. The node budget counts capacity-feasible prefix extensions.
+    A positive memory limit polls resident memory in MiB during enumeration
+    and partitioning. None or zero disables this check.
     No unverified outcome supplies a lower bound. Native status, counters and
     floating-point bounds are never inputs to the proof.
     """
@@ -190,6 +228,9 @@ def verify_duration(
             raise _Unverified("invalid_budget")
         deadline = time.monotonic() + time_limit_s
         _check_time(deadline)
+        if memory_limit_mb is not None and (not math.isfinite(memory_limit_mb) or memory_limit_mb < 0):
+            raise _Unverified("invalid_budget")
+        _check_memory(memory_limit_mb)
         inst = loaded.instance
         if not isinstance(inst, (BenchmarkInstanceTDVRP, BenchmarkInstanceTDVRPTW)) or inst.depot != 0:
             raise _Unverified("unsupported_instance")
@@ -200,15 +241,19 @@ def verify_duration(
         if type(value) not in (int, float) or not math.isfinite(value):
             raise _Unverified("missing_value")
         routes = _incumbent(result, initial_routes, n)
+        binding = _binding(loaded, result, initial_routes)
         _replay(loaded, routes, value)
-        groups = _enumerate_routes(loaded, report, deadline, node_limit)
+        groups = _enumerate_routes(loaded, report, deadline, node_limit, memory_limit_mb)
         fleet = inst.num_vehicles if inst.num_vehicles is not None else n
-        optimum, witness = _partition(groups, fleet, deadline)
+        optimum, witness = _partition(groups, fleet, deadline, memory_limit_mb)
         _replay(loaded, [list(path) for path in witness], optimum)
+        if _binding(loaded, result, initial_routes) != binding:
+            raise _Unverified("context_mismatch")
+        _check_memory(memory_limit_mb)
         _check_time(deadline)
         if value != optimum:
             raise _Unverified("objective_disagreement")
-        report.update(verified=True, lower_bound=optimum, reason="verified")
+        report.update(verified=True, lower_bound=optimum, binding=binding, reason="verified")
     except _Unverified as exc:
         report["reason"] = str(exc)
     except Exception as exc:
