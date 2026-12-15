@@ -1,16 +1,20 @@
 """Small, self-contained checks of independent Duration verification."""
 
 import math
+import sys
+from itertools import permutations
 from pathlib import Path
 
 import mamut_routing_lib
 import pytest
+from mamut_routing_lib.models import BenchmarkSolution
 from mamut_routing_lib.td import (
     BenchmarkInstanceTDVRP,
     BenchmarkInstanceTDVRPTW,
     InstanceATFs,
     LoadedTDInstance,
     NDCPWLF,
+    check_td_solution,
 )
 
 from kayros.lera.verification import _partition, verify_duration
@@ -147,3 +151,69 @@ def test_checker_failure_on_an_alternative_route_cannot_prove_optimality():
 def test_refuse_another_checker_contract(monkeypatch):
     monkeypatch.setattr(mamut_routing_lib, "__version__", "0.13.0")
     _refused(verify_duration(_instance(), _result()), "unsupported_checker")
+
+
+def _direct_optimum(loaded):
+    """Check all permutations and every possible placement of route breaks."""
+    n = loaded.instance.num_customers
+    best, witness = math.inf, None
+    for order in permutations(range(1, n + 1)):
+        for mask in range(1 << (n - 1)):
+            routes = [[order[0]]]
+            for i, customer in enumerate(order[1:]):
+                if mask & (1 << i):
+                    routes.append([])
+                routes[-1].append(customer)
+            solution = BenchmarkSolution(instance_name=loaded.instance.instance_name, routes=routes)
+            checked = check_td_solution(loaded, solution)
+            if checked.is_valid() and checked.routing_cost < best:
+                best, witness = checked.routing_cost, routes
+    assert witness is not None
+    return best, witness
+
+
+@pytest.mark.parametrize("windows", [False, True])
+@pytest.mark.parametrize("capacity, fleet", [(2, None), (3, 2), (4, 1)])
+def test_against_direct_enumeration_of_whole_solutions(windows, capacity, fleet):
+    loaded = _instance(n=4, windows=windows, capacity=capacity, fleet=fleet)
+    loaded.instance.service_times[2] = 1
+    if windows:
+        loaded.instance.time_windows[1] = (2, 4)
+        loaded.instance.time_windows[4] = (6, 12)
+    for i, j in loaded.atfs.arcs:
+        duration = 1.0 + ((3 * i + j) % 4) / 10
+        loaded.atfs.arcs[i, j] = NDCPWLF(
+            [0.0, 4.0, 4.0, 20.0],
+            [duration, 4 + duration, 5 + duration, 21 + duration],
+        )
+    optimum, witness = _direct_optimum(loaded)
+    result = _result(optimum, [[0, *route, 5] for route in witness])
+    report = verify_duration(loaded, result)
+    assert report["verified"] is True
+    assert report["lower_bound"] == optimum
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="The memory watermark reads /proc")
+def test_verification_memory_watermark():
+    _refused(verify_duration(_instance(), _result(), memory_limit_mb=1), "memory_limit")
+    assert verify_duration(_instance(), _result(), memory_limit_mb=0)["verified"]
+
+
+def test_allocation_failure_after_complete_route_enumeration(monkeypatch):
+    from kayros.lera import verification
+
+    def exhausted(*args, **kwargs):
+        raise MemoryError
+
+    monkeypatch.setattr(verification, "_partition", exhausted)
+    report = verify_duration(_instance(), _result())
+    assert report["feasible_routes"] == 4
+    assert report["verified"] is False
+    assert report["lower_bound"] is None
+    assert report["reason"] == "verification_error"
+    assert report["error"] == "MemoryError"
+
+
+@pytest.mark.parametrize("override", [{"objective": "FleetCostDuration"}, {"instance_name": "other"}])
+def test_verify_rejects_mismatched_context(override):
+    _refused(verify_duration(_instance(), _result() | override), "context_mismatch")

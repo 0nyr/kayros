@@ -288,7 +288,7 @@ def test_exact_path_rifki18_n20_is_sound(monkeypatch):
         # defect this gate exists for).
         assert status == "TimeLimitReached"
         assert res["exact_log"]["best_int_value"] == pytest.approx(truth, abs=1e-6)
-        assert res["exact_log"]["best_bound"] <= truth + 1e-6
+        assert res["exact_log"]["search_best_bound"] <= truth + 1e-6
 
 
 # Fuzzer-pinned jump-free guard (2026-07-10): the dominator-side choice-min
