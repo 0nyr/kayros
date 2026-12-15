@@ -5,6 +5,7 @@
 //
 
 #include "preprocess/preprocess_service_waiting.h"
+#include "preprocess/fifo_prefix.h"
 
 using namespace std;
 using namespace goc;
@@ -31,9 +32,14 @@ void preprocess_service_waiting(json& instance)
 			PWLFunction id = PWLFunction::IdentityFunction(tau[i][j].Domain());
 			PWLFunction arr = Max(a(j), id+tau[i][j]) + s(j);
 			arr = Max(arr, arr.Value(a(i)+s(i)));
-			arr = arr.RestrictImage({a(j)+s(j), b(j)+s(j)});
-			arr = arr.RestrictDomain({a(i)+s(i), b(i)+s(i)});
-			tau[i][j] = arr - id;
+			const Interval tail(a(i)+s(i), b(i)+s(i)), head(a(j)+s(j), b(j)+s(j));
+			auto clipped = arr.RestrictImage(head).RestrictDomain(tail);
+			// A refused repair leaves the original gap for the strict inverse check.
+			auto prefix = fifo_prefix::repair(instance, i, j, b(j), tail, head, tau[i][j], arr, clipped);
+			if (prefix)
+				tau[i][j] = std::move(*prefix);
+			else
+				tau[i][j] = clipped - id;
 		}
 	}
 	instance["travel_times"] = tau; // After this, travel times now include service times, waiting if early arrival (TW.left), and shrinked domain due to TW.right.

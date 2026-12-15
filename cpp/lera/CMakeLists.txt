@@ -202,6 +202,7 @@ set(KAYROS_CPP_TESTS
     label_correction_pricing
     partial_dominance
     jump_representation
+    fifo_prefix
     exact_slopes
     exact_master
     node_loop

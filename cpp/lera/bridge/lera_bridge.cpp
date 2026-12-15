@@ -150,7 +150,6 @@ std::string solve_exact_json(const std::string& payload, const SolveParams& para
     checker_inst.num_vehicles = fleet ? ledger->max_routes() : -1;
     inst["nb_vehicles"] = checker_inst.num_vehicles;
     kayros::ExactRoutePricer pricer(checker_inst);
-    inst.erase("mamut_raw");
 
     // Lera's shared preprocessing. travel_times are already in the payload
     // (derived from MAMUT ATF sidecars), so the per-benchmark travel-time
@@ -158,6 +157,7 @@ std::string solve_exact_json(const std::string& payload, const SolveParams& para
     clog << "Preprocessing (MAMUT bridge)..." << endl;
     preprocess_capacity(inst);
     preprocess_service_waiting(inst);
+    inst.erase("mamut_raw");
     preprocess_time_windows(inst);
     preprocess_triangle_depot(inst);
 
