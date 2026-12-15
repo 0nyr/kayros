@@ -452,8 +452,7 @@ BLBExecutionLog BidirectionalLabeling::Run(
 	// work on a doomed run once the TL fired — cut the tail. The routes
 	// lost here would never be used: the caller terminates on the TL.
 	auto reprice_into_R = [&](const Route& r) {
-		// An unresolved pool placeholder has no path to reconstruct.
-		if (r.path.size() < 3) return;
+		if (r.path.size() < 3) throw std::logic_error("Invalid path in pricing pool");
 		// Compute r actual duration (nyr::RouteDuration -> goc::Route).
 		auto best = vrp_.BestDurationRoute(r.path);
 		// M13.0 trace: fate of the merge target through the pool repricing.
@@ -757,8 +756,9 @@ void BidirectionalLabeling::AddSolution(const goc::GraphPath& p, double min_dura
 		// M13.0: path-keyed pool (see the header comment): every distinct
 		// ordering survives to the checker-exact pool-exit repricing; the
 		// bound only dedups re-merges of the SAME path.
-		if (!includes_key(S_paths, p)) S_paths[p] = Route({}, 0.0, INFTY);
-		if (S_paths[p].duration > min_duration) S_paths[p] = Route(p, 0.0, min_duration);
+		// Keep the first path even when its duration is unresolved.
+		if (!includes_key(S_paths, p) || S_paths[p].duration > min_duration)
+			S_paths[p] = Route(p, 0.0, min_duration);
 		return;
 	}
 	VertexSet V = create_bitset<MAX_N>(p);
@@ -808,8 +808,8 @@ void BidirectionalLabeling::AddSolution(const goc::GraphPath& p, double min_dura
 		}
 		return;
 	}
-	if (!includes_key(S, V)) S[V] = Route({}, 0.0, INFTY);
-	if (S[V].duration > min_duration) S[V] = Route(p, 0.0, min_duration);
+	if (!includes_key(S, V) || S[V].duration > min_duration)
+		S[V] = Route(p, 0.0, min_duration);
 }
 
 void BidirectionalLabeling::setup_labeling_level_flag(

@@ -15,6 +15,17 @@ using namespace solver;
 
 namespace solver {
 struct CorrectionInvariantTest {
+    static void CheckUnresolvedPath(BidirectionalLabeling& labeling) {
+        const GraphPath path{0, 1, 5};
+        for (bool by_path : {false, true}) {
+            labeling.step_pool_ = by_path;
+            labeling.AddSolution(path, goc::INFTY, -1.0);
+            const auto& route = by_path ? labeling.S_paths.at(path) : labeling.S.begin()->second;
+            if (route.path != path)
+                throw std::runtime_error("Unresolved duration erased the priced path");
+        }
+    }
+
     static void DisableReconstruction(BidirectionalLabeling& labeling) {
         // Leave the two directional labeling instances intact.
         labeling.vrp_.arr[0][0] = PWLFunction();
@@ -107,6 +118,12 @@ double oracle(const PricingProblem& problem, int seed) {
 
 int main() {
     try {
+        {
+            const auto vrp = instance(0);
+            const std::optional<TDNGRoutesParams> ng = std::nullopt;
+            BidirectionalLabeling labeling(vrp, ng);
+            CorrectionInvariantTest::CheckUnresolvedPath(labeling);
+        }
         {
             // Break only the initial function of BestDurationRoute. The
             // labeling still prices paths using the arcs between vertices.
