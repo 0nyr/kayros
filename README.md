@@ -6,7 +6,7 @@
 
 The name is a nod to [*Kairos*](https://en.wikipedia.org/wiki/Kairos), the ancient Greek notion of the *right, opportune moment*, fitting for a time-dependent solver where *when* each route departs is itself a decision. It is also a [recursive acronym](https://en.wikipedia.org/wiki/Recursive_acronym): **K**ayros **A**nytime-**Y**ielding **R**outing **O**ptimization **S**olver.
 
-> Status: **beta (v1.8.0)**, developed as part of a PhD. KAYROS offers two solving modes on one exact time-dependent engine: an anytime iterated local search, which produced most of the best-known solutions of the MAMUT-routing store, and an exact branch-price-and-cut component (`kayros.lera`) that issues checker-exact optimality certificates. Every run ends with an honest verdict (optimum, time limit, or resource limit), never a silent kill.
+> **Version 1.8.0** repairs pricing on stepwise travel times. Recheck earlier bounds and certificates on these instances before relying on them ([issue 11](https://github.com/0nyr/kayros/issues/11)). Only a complete independent check can certify an optimum. This release supports certification of Duration on instances with up to 10 customers.
 
 ## Install
 
@@ -14,11 +14,13 @@ The name is a nod to [*Kairos*](https://en.wikipedia.org/wiki/Kairos), the ancie
 pip install kayros    # or: uv add kayros / uv pip install kayros
 ```
 
-This pulls everything, including the benchmark loaders and the reference checker ([`mamut-routing-lib`](https://pypi.org/project/mamut-routing-lib/)). Since version 1.6.1, KAYROS requires `mamut-routing-lib>=0.6.0,<0.12`: KAYROS implements the historical `td-fold/1` contract, while checker 0.12 introduced `td-fold/2`. A mixed environment can fail the final objective-equality check even when the values differ by only a final floating-point bit. Upgrade existing environments with `python -m pip install --upgrade kayros`, or pin `mamut-routing-lib==0.11.0` when retaining an older KAYROS release. Newer checker versions will be admitted after numerical compatibility is validated. For development:
+This maintenance release requires `mamut-routing-lib==0.11.0` and the [archived benchmarks](https://github.com/ANR-MAMUT/MAMUT-routing-archive-2026-11/tree/c2c70851d28d6a9d0bc2b1d5e0f53d6e05abceac). The historical checker adds binary64 route durations in first-customer order. Newer evaluation profiles can assign a different cost to the same route. For development, check out the matching release and use the pinned data helper.
 
 ```sh
-git clone https://github.com/0nyr/kayros && cd kayros
-pip install -e . --group dev    # pip >= 25.1 (or: uv pip install -e . --group dev)
+git clone --branch v1.8.0 https://github.com/0nyr/kayros && cd kayros
+pip install -e . --group dev
+bash .github/checkout-test-data.sh ../mamut-archive full
+export MAMUT_ROUTING_ROOT="$PWD/../mamut-archive"
 ```
 
 Requirements: Python ≥ 3.11. Building from source (sdist or checkout) additionally needs a C++23 compiler, CMake ≥ 3.26 (fetched automatically by the build backend when missing) and Boost.Graph headers+library; the HiGHS LP solver is fetched and built statically by CMake when no install is found. The exact component is built with link-time optimization when the toolchain supports it (CMake option `KAYROS_LERA_IPO`, on by default). CMake turns it off with the status line `Lera BPC: link-time optimization unavailable` when the toolchain lacks it, and the solver gives no other sign. To check a source build, look for that status line in the output of a verbose build (`pip install -v .`), or keep the build directory (`pip install . -C build-dir=build`) and look for `-flto` in the generated build files (`build/build.ninja` when the build backend uses Ninja, its default).
@@ -31,7 +33,8 @@ Anytime heuristic solve: iterated local search over granular candidate lists, st
 import kayros
 
 # Any MAMUT-routing TD instance (.vrp.json with its .atf.json sidecar next to it)
-instance_path = "benchmarks/TDVRPTW/Dabia2013/n=25/C101.vrp.json"
+import os
+instance_path = os.path.join(os.environ["MAMUT_ROUTING_ROOT"], "benchmarks/TDVRPTW/Dabia2013/n=25/C101.vrp.json")
 solution = kayros.solve(instance_path, time_limit=10.0, seed=42)
 print(solution.duration, solution.num_routes, solution.status)
 
@@ -49,55 +52,66 @@ The default strategy is `"ils"` (single-trajectory iterated local search), picke
 Families that price vehicles (a normative `fleet_fixed_cost` field on the instance, e.g. [Blauth2024](https://github.com/ANR-MAMUT/MAMUT-routing)) can be solved under the **FleetCostDuration** objective: the same canonical duration fold plus `fleet_fixed_cost × num_routes`, priced bitwise by the reference checker. The fleet term is part of `solution.duration`; the local search then trades route dissolves against duration, helped by a route-dissolve perturbation kick.
 
 ```python
+fleet_path = os.path.join(os.environ["MAMUT_ROUTING_ROOT"], "benchmarks/TDVRPTW/Blauth2024/n=10")
+from pathlib import Path
 params = kayros.Params(objective="fleet_cost_duration")
-solution = kayros.solve(instance_path, params, time_limit=10.0, seed=42)
-print(solution.duration, solution.num_routes)  # cost includes the fleet term
+fleet_solution = kayros.solve(str(next(Path(fleet_path).glob("*.vrp.json"))), params, time_limit=10.0, seed=42)
+print(fleet_solution.duration, fleet_solution.num_routes)  # cost includes the fleet term
 ```
 
-Exact solve: branch-price-and-cut with checker-exact certificates, optionally warm-started from a known solution (the fast path when certifying near-optimal solutions, e.g. stored best-known ones):
+Branch-price-and-cut can start from an existing solution. Pass each route as a sequence of customers, omitting both depots. Invalid seeds raise `ValueError` before search.
 
 ```python
 from mamut_routing_lib.td import load_td_instance
-from kayros.lera import solve_duration
+from kayros.lera import optimality_metadata, solve_duration
 
 loaded = load_td_instance(instance_path)
 result = solve_duration(loaded, time_limit_s=600.0,
-                        initial_routes=[list(r) for r in solution.routes])
-print(result["exact_log"]["status"], result["value"])
-# status == "Optimum" with routes == [] means: the warm-start solution itself
-# is proven optimal. On a time limit, result["exact_log"]["best_bound"] is a
-# valid global lower bound when the root relaxation finished (absent otherwise).
+                        initial_routes=[list(r) for r in solution.routes],
+                        verification_time_limit_s=60.0)
+print(result["status"], result["value"], result["verification"]["reason"])
+if result["status"] == "optimal":
+    print(result["lower_bound"], result["gap"], optimality_metadata(result))
 ```
 
-`solution.duration` and `result["value"]` are always values computed by the reference checker (`mamut_routing_lib.td.check_td_solution`), never an internal approximation.
+| Public status | Meaning |
+|---|---|
+| `optimal` | Independent verification completed and matched the checked solution exactly. The lower bound equals its value and the gap is zero. |
+| `feasible` | The checker accepted the solution. No certified bound, gap or optimality metadata is available. The 25-customer example above falls in this category if a solution is found. |
+| `no_incumbent` | No solution passed the checker. The value is `None` and the route list is empty. |
+
+A retained seed now has explicit routes, just like a new incumbent. For each returned route use `row["path"][1:-1]` to recover the customer sequence. The verifier takes an additional 60 seconds by default, checked between operations. Set `verification_time_limit_s=0` to skip it. The checker recomputes feasible routes and their costs even with verification disabled. Pass the original, unchanged result to `optimality_metadata`. A changed input or result, or a dictionary loaded from JSON, cannot supply a stamp.
+
+The native `exact_log["status"]` describes search termination. Even `"Optimum"` alone gives no certificate. Search estimates appear under `search_best_bound` and `search_global_lb` in the log and event stream respectively. Bound events carry `certified=False` and `global_lb=None`. The integrity counters and closure conditions describe the search only.
 
 The exact component reads `KAYROS_BPC_*` environment variables, meant for experiments (they are documented in `cpp/lera/bridge/lera_bridge.cpp`). A set variable takes precedence over the matching argument of `solve_duration` without any warning, e.g. `KAYROS_BPC_NEAR_REL` over `near_rel` and `KAYROS_BPC_HE_CUTBLIND` over `heuristic_cut_blind`. The values in force are recorded in `result["effective_algorithm_settings"]["pricing_options"]`, under the names of the variables, so two keys differ from the parameter names: `he_cutblind` is the mode of `heuristic_cut_blind` and `lam_iterate` records the queue-iterating last-arc merge. The threshold of `near_rel` is relative to the mean customer dual, i.e. the sum of the positive customer duals divided by the number of customers.
 
-Resource limits are verdicts, not crashes: besides the hard time-limit deadline, the exact solve carries a **memory self-guard**: an RSS watermark polled at the same interruption points as the deadline. When pricing would outgrow the machine (full-horizon TDVRP labeling can exceed any node's RAM), the solve unwinds cleanly with `exact_log.status == "MemoryLimitReached"`, honest bounds, and no certificate. The default limit is resolved from the machine (own RSS + ~80% of available memory, capped by the cgroup limit); `solve_duration(memory_limit_mb=...)` overrides it, `0` disables.
+The native search polls a resident memory limit. The default adds about 80% of available memory to current use and accounts for the cgroup limit. A positive `memory_limit_mb` also applies to the verifier, while 0 disables the guard. Polling can overshoot. Search interruptions leave any checked incumbent uncertified.
 
 ## Design
 
-KAYROS is two solving modes on one exact time-dependent engine:
+KAYROS combines a heuristic solver with a branch-price-and-cut search.
 
 - **The engine** (`cpp/pwlf`, `cpp/core`) represents arrival times as non-decreasing continuous piecewise-linear functions (NDCPWLF) and evaluates routes by exact function composition: a bit-identical C++ port of the reference checker's arithmetic (gated by an equivalence suite over the full benchmark set).
 - **The anytime stack** (`kayros.solve`): greedy construction and a single-trajectory TD iterated local search (granular ruin-and-recreate kicks, late-acceptance hill climbing, restart-to-best), with a TD ant colony as an alternative strategy, over one time-dependent local-search layer using LCA-BST move evaluation (Blauth et al. 2024) with granular candidate lists: tree-ranked relocate/swap/2-opt\* where every *accepted* move is repriced by the checker-identical fold before it counts.
-- **The exact component** (`kayros.lera`): the branch-price-and-cut solver of Lera-Romero, Miranda Bront & Soulignac (2020), vendored under `cpp/lera/` (see its `NOTICE.md`) on the open-source [HiGHS](https://highs.dev/) LP backend, extended with deadline-compliant anytime behavior, warm starts through columns, TDVRP support, honest time-limit gap reporting, and the memory self-guard. Every column entering the master problem is repriced in the checker's arithmetic, so reported values (and optimality certificates) are checker-exact: *optimal under checker-exact route costs and standard LP/pricing tolerances, completeness modulo the search engine's epsilon dominance*. On stepwise (value-jump) travel-time functions the labeling switches automatically to an exact value-jump path: the steps' verticals travel through the piecewise-linear machinery as tagged first-class objects (jump vs departure-choice verticals, attained values preserved) instead of being smoothed into steep bridges, so pricing stays complete and stepwise certificates are single-run checker-exact certificates like any other. This path was promoted after a validation ladder ending in a 1444-run four-solve re-certification campaign that re-confirmed 93 stored certificates at their exact stored values with zero checker-infeasible priced columns (`cpp/lera/NOTICE.md` item 9 records the full history). Turning the LP dual bounds themselves into rigorous certificates (safe bounding) is future work.
+- **Branch-price-and-cut** (`kayros.lera`) uses the solver of Lera-Romero, Miranda Bront and Soulignac (2020). Version 1.8.0 preserves arrival jumps through preprocessing and keeps priced paths for checker evaluation when reconstruction fails. See [the implementation history](cpp/lera/NOTICE.md).
+- **Independent verification** enumerates elementary routes using the historical checker. It retains the cheapest route per customer subset and first customer. A dynamic program processes first customers in increasing order and tracks the lowest running total per covered set and vehicle count. The check applies to the global integer optimum only. It stops after at most 30,000,000 prefix extensions.
 
-## Core principles
+### Numerical limitations
 
-- **The checker is the referee.** Every solution and every certificate is priced by the reference checker of `mamut-routing-lib`; the checker's value is the value.
-- **Exact arithmetic.** Plain IEEE-754 doubles, no epsilon comparisons in the engine, no FMA contraction (`-ffp-contract=off`); results are bit-reproducible across machines.
-- **Anytime first.** Time budgets are hard deadlines honored by every component (heuristics and exact search alike), and incumbents stream out as they are found; a solver that only answers at the end is not a solver you can interrupt.
-- **Honest verdicts.** A run ends with an answer: optimum, time limit, or resource limit, with valid bounds where they exist. The solver is never OOM-killed mid-certificate, and it never claims more than its arithmetic supports.
+On some Rifki2020 routes the historical checker rounds a ready time past a jump. Verification uses the historical cost even when a different profile gives a smaller value. On Poryos2026, shallow slopes can be flattened in pricing. This error can escape the integrity counters. Recompute bounds independently before using them. See the [changelog](CHANGELOG.md) for measured discrepancies.
+
+## Build options
+
 - **One-command install, no proprietary dependency.** The default build, including the exact component, is pure open source; HiGHS is built statically into the wheels. The faster CPLEX backend for the BPC remains strictly a source-build opt-in (`-DLERA_LP_BACKEND=cplex`) and never ships in wheels.
 - **One run is one thread.** No intra-run parallelism; parallelism belongs to the experiment layer above.
 - **POD core.** The fresh C++ is plain structs, flat arrays and free functions: optimization-kernel style, no framework (the vendored BPC keeps its upstream style, contained under `cpp/lera/`).
 
 ## Versions
 
-Most recent first. The [changelog](https://github.com/0nyr/kayros/blob/main/CHANGELOG.md) gives the details and the evidence behind each entry.
+Most recent first. See the [changelog](CHANGELOG.md) for the evidence behind each entry.
 
-- **1.8.0** (unreleased). Repairs the exact component on instances with stepwise travel times (value jumps), where releases 1.1.0 to 1.7.1 could miss improving columns and report a node bound above its true value. Optimality certificates and lower bounds obtained on such instances with an earlier version are to be derived again. Results on instances without value jumps are unchanged. The result of an exact solve gains two records, `pricing_integrity` and `closure_conditions`.
+- **1.8.0** repairs stepwise pricing, checks final solutions and requires independent verification for optimality metadata.
 - **1.7.1** (2026-11-12). Documentation, tests and packaging metadata only. Solver behaviour and results are identical to 1.7.0.
 - **1.7.0** (2026-11-11). Repairs two defects under which the exact component could close above the optimum: a partial-dominance step inherited from the upstream branch-price-and-cut code, and the addition of a scalar point to a duration function. The lower bound reported at a limit no longer ignores an interrupted branch. Label correction is repaired and on by default, branching is reproducible, and Exact pricing is faster (near-zero reduced-cost columns, cut-blind dominance at the heuristic elementarity level, a packed dominance filter, link-time optimization).
 - **1.6.1** (2026-10-14). Requires `mamut-routing-lib>=0.6.0,<0.12`, the checker versions that implement the `td-fold/1` contract of KAYROS.
@@ -120,7 +134,7 @@ Most recent first. The [changelog](https://github.com/0nyr/kayros/blob/main/CHAN
 - **0.2.0** (2026-07-06). The anytime solver: greedy construction, a time-dependent ant colony and the granular local search.
 - **0.1.0** (2026-07-06). The NDCPWLF composition engine, a bit-identical C++ port of the arithmetic of the reference checker.
 
-The proven optima of the MAMUT-routing store (704 as of 2026-08-08, among them the first 238 certificates of the Poryos2026 families) were issued by versions before 1.7.0, and they have not all been re-derived since the 1.7.0 repairs (see the 1.7.0 entry of the changelog). Of these, the 107 certificates of the Rifki2020 families concern instances with stepwise travel times, on which the exact component of versions 1.1.0 to 1.7.1 could miss improving columns (see the 1.8.0 entry). No optimum of these 107 is known to be wrong, and the 60 with 10 customers are confirmed by an exhaustive enumeration, but all 107 are to be derived again with 1.8.0 or later.
+Earlier benchmark certificates are historical. This maintenance release does not reinstate withdrawn claims in the benchmark collection.
 
 ## Archival and reproducibility
 
