@@ -60,6 +60,54 @@ void test_inverse_of_a_bare_upward_jump()
 	}
 }
 
+void check_at(const PWLFunction& f, double x, double expected, const string& context)
+{
+	double value = 0;
+	require(close_to(f.Value(x), expected), context + " Value");
+	require(f.TryValue(x, &value) && close_to(value, expected), context + " TryValue");
+	require(close_to(f.MinValueAt(x), expected), context + " MinValueAt");
+	const auto composed = f.Compose(PWLFunction::ConstantFunction(x, {0, 2}));
+	require(!composed.Empty() && close_to(composed.Value(1), expected), context + " constant composition");
+}
+
+void test_adjacent_values_and_small_jumps()
+{
+	StepExactArithmeticScope step(true);
+	const double d = 0x1p-21;
+	for (bool explicit_jump : {false, true}) {
+		const auto f = arrival(explicit_jump);
+		check_at(f, 10 - d, 110 - d, "immediately before a jump");
+		check_at(f, 10, 110, "at the attained jump endpoint");
+		check_at(f, 10 + d, 115 + d, "immediately after a jump");
+		if (explicit_jump) {
+			require(close_to(f.PreValue(115 - d), 10), "the vertical covers the image immediately below its top");
+			require(close_to(f.PreValue(110 - d), 10 - d), "the segment before a jump owns its image");
+		}
+
+		PWLFunction tiny;
+		tiny.AddPiece(LinearFunction({0, 100}, {10, 110}));
+		if (explicit_jump)
+			tiny.AddPiece(LinearFunction({10, 110}, {10, 110 + d}));
+		tiny.AddPiece(LinearFunction({10, 110 + d}, {20, 120 + d}));
+		if (explicit_jump)
+			require(tiny.PieceCount() == 3 && tiny.Piece(1).is_jump_vertical(), "a small jump remains vertical");
+		check_at(tiny, 10, 110, "at a small jump");
+		check_at(tiny, 10 + d, 110 + 2*d, "after a small jump");
+		check_at(tiny.Inverse(), 110 + d/2, 10, "inside a small inverse plateau");
+	}
+	PWLFunction down;
+	down.AddPiece(LinearFunction({0, 100}, {10, 110}));
+	down.AddPiece(LinearFunction({10, 110 - d}, {20, 120 - d}));
+	require(throws_bare_jump([&] { down.Inverse(); }, 10), "a small downward bare jump is refused");
+
+	PWLFunction choice;
+	choice.AddPiece(LinearFunction({10, 115}, {10, 110}).as_choice_vertical());
+	double value = 0;
+	require(choice.Value(10) == 115 && choice.TryValue(10, &value) && value == 115, "choice representative");
+	require(choice.MinValueAt(10) == 110, "choice minimum");
+	require(choice.Compose(PWLFunction::ConstantFunction(10, {0, 2})).Value(1) == 110, "choice minimum in composition");
+}
+
 void test_positive_width_before_inversion()
 {
 	const double d = 0x1p-21;
@@ -77,7 +125,7 @@ void test_positive_width_before_inversion()
 		const auto& narrow = arr.Piece(1);
 		require(!narrow.is_vertical() && narrow.domain.left == 1 && narrow.domain.right == 1 + d,
 			"distinct binary64 abscissas delimit a positive-width arrival piece");
-		require(close_to(arr.Value(1 + d/2), 3 + d/2), "the narrow segment interpolates its interior");
+		check_at(arr, 1 + d/2, 3 + d/2, "the narrow segment interpolates its interior");
 		require(close_to(arr.Inverse().Value(4 + 8*d), (29 + 8*d)/15),
 			"arrival inverse on the shallow segment agrees with interpolation");
 	}
@@ -165,6 +213,7 @@ int main()
 {
 	test_inverse_of_a_bare_upward_jump();
 	test_positive_width_before_inversion();
+	test_adjacent_values_and_small_jumps();
 	test_inverse_refuses_what_it_cannot_invert();
 	test_json_round_trip_keeps_verticals();
 	test_compose_drops_a_jump_outside_the_outer_domain();

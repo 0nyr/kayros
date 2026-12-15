@@ -31,7 +31,8 @@ LinearFunction::LinearFunction(const Point2D& p1, const Point2D& p2)
         // (AddPiece then merged the "vertical" into the neighbouring plateau).
         // Its intercept holds the left-continuous value = the incoming (p1)
         // endpoint, so Value returns the pre-jump value.
-        slope = epsilon_equal(p1.y, p2.y) ? 0.0 : INFTY;
+        const bool point = p1.x == p2.x ? p1.y == p2.y : epsilon_equal(p1.y, p2.y);
+        slope = point ? 0.0 : INFTY;
         intercept = p1.y;
     }
     else
