@@ -8,13 +8,13 @@ The name is a nod to [*Kairos*](https://en.wikipedia.org/wiki/Kairos), the ancie
 
 **Version 2.0 is in development.** Its heuristic checks solutions under the MAMUT profile `td-binary64-exact-v1`. The branch-price-and-cut solver claims optimality only when the ledger of its exact layer certifies the run. The ledger decides in rational arithmetic on the instance as this profile defines it, and the separate program `kayros_ledger_verify` replays its record. The floating-point bounds and the native stopping condition of the solver are diagnostics.
 
-> **Known issue in releases 1.1.0 to 1.7.1.** On instances whose travel times have value jumps (stepwise arrival functions, such as the Rifki2020 families), the exact component could miss improving columns, so a lower bound or an optimality certificate obtained on such an instance with these releases should not be relied on. Feasible solutions and their values are not affected, and neither are instances without value jumps or the anytime local search. The repair is on `main` and will be part of the next release. See the changelog section [Stepwise repair (prepared as 1.8.0)](CHANGELOG.md#stepwise-repair-prepared-as-180) and [issue #11](https://github.com/0nyr/kayros/issues/11).
+> **Stepwise pricing fixed in [Kayros 1.8.0](https://github.com/0nyr/kayros/releases/tag/v1.8.0).** On instances with jumps in travel time, such as Rifki2020, the exact component in releases 1.1.0 through 1.7.1 could miss improving routes. Recompute affected bounds and optimality certificates. This defect did not affect feasibility checks, jump-free instances or the anytime local search. See [issue 11](https://github.com/0nyr/kayros/issues/11).
 
 ## Install
 
 **MAMUT-routing edition r1** (`mamut-routing/0.1`) requires the 2.0 reader. Until Kayros 2.0.0 is released on PyPI, install Kayros from the `main` branch using the source instructions below.
 
-The latest [PyPI release, Kayros 1.7.1](https://pypi.org/project/kayros/1.7.1/), requires `mamut-routing-lib>=0.6.0,<0.12` and reads the historical layout. To reproduce published runs, install `kayros==1.7.1` with `mamut-routing-lib==0.11.0` and use the [archived benchmarks](https://github.com/ANR-MAMUT/MAMUT-routing-archive-2026-11).
+For the [archived benchmarks](https://github.com/ANR-MAMUT/MAMUT-routing-archive-2026-11/tree/c2c70851d28d6a9d0bc2b1d5e0f53d6e05abceac), install [Kayros 1.8.0 from PyPI](https://pypi.org/project/kayros/1.8.0/) with `pip install kayros==1.8.0`. It pins `mamut-routing-lib==0.11.0`. The [1.8.0 interface](https://github.com/0nyr/kayros/blob/v1.8.0/README.md) reports a global Duration optimum only after independent verification on up to 10 customers. A checked feasible solution alone carries no certified bound. Historical 1.7.1 runs used the earlier interface and remain subject to the advisory above.
 
 For the 2.0 development version, build a wheel of the pinned MAMUT library with pip 25.1 or later. The directory must also be visible to pip's isolated build environment when it installs Kayros from a checkout or a source distribution.
 
