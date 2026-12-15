@@ -100,7 +100,7 @@ def test_stepwise_closures_leave_no_column_behind(instance_path, optimum, symmet
     monkeypatch.setenv("KAYROS_BPC_VERIFY_FINAL", "16")
     loaded = load_td_instance(instance_path)
     result = solve_duration(loaded, time_limit_s=300.0)
-    assert result["exact_log"]["status"] == "Optimum"
+    assert result["exact_log"]["search_status"] == "Optimum"
     assert result["value"] == pytest.approx(optimum, abs=1e-6)
     routes = [r[1:-1] for r in routes_to_mamut(result["routes"], loaded.instance.num_customers)]
     assert result["value"] == compute_solution_cost(loaded.instance, loaded.atfs, routes)
@@ -120,7 +120,7 @@ def test_jump_free_solve_reports_clean_pricing_and_covered_closures(instance_pat
     result = solve_duration(loaded, time_limit_s=120.0)
     stored = json.loads(instance_path.with_name("C205.bks.Duration.json").read_text())
     assert result["stepwise_atfs"] is False
-    assert result["exact_log"]["status"] == "Optimum"
+    assert result["exact_log"]["search_status"] == "Optimum"
     assert result["value"] == pytest.approx(stored["cost"], rel=1e-9)
     conditions = result["closure_conditions"]
     for name in ("status_optimum", "all_closures_certified", "no_unpriced_closure", "no_checker_infeasible_column", "all_hold"):

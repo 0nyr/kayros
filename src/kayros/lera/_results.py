@@ -148,6 +148,10 @@ def finish(
 ) -> dict[str, Any]:
     """Select the cheapest checked candidate even if native search aborted."""
     log = result["exact_log"]
+    # Legacy clients use this exact status token to accept an optimum.
+    log["search_status"] = log.get("status")
+    if log["search_status"] == "Optimum":
+        log["status"] = "Unverified"
     log["diagnostic_only"] = True
     if "best_bound" in log:
         log["search_best_bound"] = log.pop("best_bound")
@@ -181,7 +185,7 @@ def finish(
     )
     result.pop("lower_bound", None)
     result.pop("gap", None)
-    if log.get("status") != "Optimum" or (result.get("memory") or {}).get("limit_reached"):
+    if log["search_status"] != "Optimum" or (result.get("memory") or {}).get("limit_reached"):
         proof = _unverified("search_incomplete")
     elif final is None:
         proof = _unverified("invalid_incumbent")
@@ -198,6 +202,7 @@ def finish(
         proof = _verify(loaded, original, result, time_limit_s, memory_limit_mb)
     result["verification"] = proof
     if proof["verified"]:
+        log["status"] = "Optimum"
         result.update(status="optimal", lower_bound=proof["lower_bound"], gap=0.0)
         verified = _VerifiedDuration(result)
         verified._loaded = original

@@ -54,7 +54,7 @@ def test_rc107_n50_closes_at_the_optimum_under_every_ladder(instance_path, setti
         monkeypatch.setenv(name, value)
     loaded = load_td_instance(instance_path)
     result = solve_duration(loaded, time_limit_s=300.0, cut_limit=500)
-    assert result["exact_log"]["status"] == "Optimum"
+    assert result["exact_log"]["search_status"] == "Optimum"
     assert result["closure_census"]["cg_unresolved_final_pricing"] == 0
     assert result["value"] == pytest.approx(RC107_50_OPTIMUM, rel=1e-9)
     routes = [r[1:-1] for r in routes_to_mamut(result["routes"], loaded.instance.num_customers)]

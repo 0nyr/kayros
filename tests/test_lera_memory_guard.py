@@ -46,8 +46,8 @@ def test_memory_guard_default_is_bit_identical(instance_path) -> None:
     loaded = load_td_instance(instance_path)
     off = solve_duration(loaded, time_limit_s=120.0, memory_limit_mb=0)
     default = solve_duration(loaded, time_limit_s=120.0)
-    assert off["exact_log"]["status"] == "Optimum"
-    assert default["exact_log"]["status"] == "Optimum"
+    assert off["exact_log"]["search_status"] == "Optimum"
+    assert default["exact_log"]["search_status"] == "Optimum"
     assert default["value"] == off["value"]
     assert default["memory"]["limit_mb"] > 0  # auto limit resolved on Linux
     assert default["memory"]["limit_reached"] is False

@@ -124,7 +124,7 @@ def test_stepwise_certified_value_is_sound():
     _need(RIFKI16_N20, "Rifki-16 n=20 TDVRPTW")
     loaded = load_td_instance(RIFKI16_N20)
     res = _cold(loaded)
-    assert res["exact_log"]["status"] == "Optimum"
+    assert res["exact_log"]["search_status"] == "Optimum"
     assert res["value"] <= RIFKI16_N20_COUNTEREXAMPLE_COST
 
 
@@ -140,8 +140,8 @@ def test_stepwise_certification_is_warm_start_independent():
     loaded = load_td_instance(RIFKI16_N20)
     cold = _cold(loaded)
     warm = _warm(loaded, RIFKI16_N20_COUNTEREXAMPLE)
-    assert cold["exact_log"]["status"] == "Optimum"
-    assert warm["exact_log"]["status"] == "Optimum"
+    assert cold["exact_log"]["search_status"] == "Optimum"
+    assert warm["exact_log"]["search_status"] == "Optimum"
     assert cold["value"] == warm["value"]
 
 
@@ -165,7 +165,7 @@ def test_symmetric_merge_stepwise_is_sound(monkeypatch):
     monkeypatch.setenv("KAYROS_LBL_SYMMETRIC", "1")
     loaded = load_td_instance(src)
     res = _cold(loaded, tl=60.0)
-    assert res["exact_log"]["status"] == "Optimum"
+    assert res["exact_log"]["search_status"] == "Optimum"
     assert res["value"] == pytest.approx(4357.0, abs=1e-6)
 
 
@@ -214,7 +214,7 @@ def test_asymmetric_rifki14_k15_is_sound():
     require_benchmarks()
     inst = _load_rifki14_k15()
     res = _cold(inst, tl=120.0)
-    assert res["exact_log"]["status"] == "Optimum"
+    assert res["exact_log"]["search_status"] == "Optimum"
     assert res["value"] <= RIFKI14_K15_TRUE_UB + 1e-6
 
 
@@ -229,7 +229,7 @@ def test_symmetric_rifki14_k15_is_sound():
         res = _cold(inst, tl=120.0)
     finally:
         _os.environ.pop("KAYROS_LBL_SYMMETRIC", None)
-    assert res["exact_log"]["status"] == "Optimum"
+    assert res["exact_log"]["search_status"] == "Optimum"
     assert res["value"] == pytest.approx(RIFKI14_K15_TRUE_UB, abs=1e-6)
 
 
@@ -267,19 +267,19 @@ def _exact_cold_result(name, monkeypatch):
 
 def test_exact_path_rifki2_n20_certifies_truth(monkeypatch):
     res, truth = _exact_cold_result("Rifki-2", monkeypatch)
-    assert res["exact_log"]["status"] == "Optimum"
+    assert res["exact_log"]["search_status"] == "Optimum"
     assert res["value"] <= truth + 1e-6
 
 
 def test_exact_path_rifki17_n50_certifies_truth(monkeypatch):
     res, truth = _exact_cold_result("Rifki-17", monkeypatch)
-    assert res["exact_log"]["status"] == "Optimum"
+    assert res["exact_log"]["search_status"] == "Optimum"
     assert res["value"] <= truth + 1e-6
 
 
 def test_exact_path_rifki18_n20_is_sound(monkeypatch):
     res, truth = _exact_cold_result("Rifki-18", monkeypatch)
-    status = res["exact_log"]["status"]
+    status = res["exact_log"]["search_status"]
     if status == "Optimum":
         assert res["value"] <= truth + 1e-6
     else:
@@ -307,7 +307,7 @@ def test_jumpfree_c102_k7_guard():
     src = benchmarks_root() / "TDVRPTW" / fam / size / f"{name}.vrp.json"
     inst = subsample(load_td_instance(src), C102_K7_KEEP, "C102-k7")
     res = _cold(inst, tl=60.0)
-    assert res["exact_log"]["status"] == "Optimum"
+    assert res["exact_log"]["search_status"] == "Optimum"
     assert res["value"] == pytest.approx(C102_K7_TRUE, abs=1e-9)
 
 
@@ -347,7 +347,7 @@ def test_jumpfree_vu2020_certificate_is_not_above_the_truth():
     loaded = load_td_instance(src)
     res = _cold(loaded, tl=600.0)
     assert res["stepwise_atfs"] is False  # the premise this gate is about
-    assert res["exact_log"]["status"] == "Optimum"
+    assert res["exact_log"]["search_status"] == "Optimum"
     assert res["value"] <= VU_A5PA_D90_W40_TRUE + 1e-6
     from kayros.lera import routes_to_mamut
 
@@ -397,7 +397,7 @@ def test_jumpfree_reverse_side_certificate_is_not_above_the_truth(name):
     loaded = load_td_instance(src)
     res = _cold(loaded, tl=600.0)
     assert res["stepwise_atfs"] is False  # the premise this gate is about
-    assert res["exact_log"]["status"] == "Optimum"
+    assert res["exact_log"]["search_status"] == "Optimum"
     assert res["value"] <= truth + 1e-6
     from kayros.lera import routes_to_mamut
 
@@ -418,7 +418,7 @@ def test_jumpfree_certification_is_warm_start_independent():
     assert C101_N25 is not None
     loaded = load_td_instance(C101_N25)
     cold = _cold(loaded, tl=120.0)
-    assert cold["exact_log"]["status"] == "Optimum"
+    assert cold["exact_log"]["search_status"] == "Optimum"
     routes = [
         r[1:-1]
         for r in __import__("kayros.lera", fromlist=["routes_to_mamut"]).routes_to_mamut(
@@ -426,7 +426,7 @@ def test_jumpfree_certification_is_warm_start_independent():
         )
     ]
     warm = _warm(loaded, routes, tl=120.0)
-    assert warm["exact_log"]["status"] == "Optimum"
+    assert warm["exact_log"]["search_status"] == "Optimum"
     assert cold["value"] == warm["value"]
     # And the reported value is checker-exact.
     assert cold["value"] == compute_solution_cost(loaded.instance, loaded.atfs, routes)
@@ -440,4 +440,4 @@ def test_jumpfree_certification_is_deterministic():
     a = _cold(loaded, tl=120.0)
     b = _cold(loaded, tl=120.0)
     assert a["value"] == b["value"]
-    assert a["exact_log"]["status"] == b["exact_log"]["status"] == "Optimum"
+    assert a["exact_log"]["search_status"] == b["exact_log"]["search_status"] == "Optimum"

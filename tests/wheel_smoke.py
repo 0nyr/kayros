@@ -21,7 +21,7 @@ def require(condition, message):
 
 
 def check_incumbent(loaded, result):
-    require(result["exact_log"]["status"] == "Optimum", "Unexpected native termination")
+    require(result["exact_log"]["search_status"] == "Optimum", "Unexpected native termination")
     require(result["checker_infeasible_columns"] == 0, "Infeasible priced column")
     solution = BenchmarkSolution(
         instance_name=loaded.instance.instance_name,
@@ -34,6 +34,7 @@ def check_incumbent(loaded, result):
 
 
 def check_unverified(result):
+    require(result["exact_log"]["status"] != "Optimum", "Legacy status reported an unverified optimum")
     require(result["verification"]["verified"] is False, "Unexpected verification")
     require(result["verification"].get("lower_bound") is None, "Verifier leaked a bound")
     require(result.get("lower_bound") is None and result.get("gap") is None, "Unverified bound or gap")
@@ -59,6 +60,7 @@ def main(root: str) -> int:
     result = solve_duration(loaded, time_limit_s=120.0)
     check_incumbent(loaded, result)
     require(result["status"] == "optimal" and result["verification"]["verified"], "Unverified Rifki-1")
+    require(result["exact_log"]["status"] == "Optimum", "Missing verified legacy status")
     stamp = OptimalityMetadata.model_validate(optimality_metadata(result))
     require(stamp.proven_optimum == stamp.dual_bound == result["lower_bound"] == result["value"] == 3594.0,
             "Incorrect Rifki-1 certificate")

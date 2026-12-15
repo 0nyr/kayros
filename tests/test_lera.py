@@ -35,7 +35,8 @@ def test_lera_checks_c101_without_certifying_it(instance_path) -> None:
     result = solve_duration(
         loaded, time_limit_s=120.0, on_incumbent=incumbents.append, on_event=events.append
     )
-    assert result["exact_log"]["status"] == "Optimum"
+    assert result["exact_log"]["search_status"] == "Optimum"
+    assert result["exact_log"]["status"] == "Unverified"
     assert result["exact_log"]["diagnostic_only"] is True
     assert result["status"] == "feasible"
     assert result["verification"]["reason"] == "customer_limit"
@@ -60,6 +61,7 @@ def test_stepwise_certification_cold_and_warm(instance_path) -> None:
     for initial in (None, seed):
         result = solve_duration(loaded, time_limit_s=120.0, initial_routes=initial)
         assert result["stepwise_atfs"] is True
+        assert result["exact_log"]["search_status"] == "Optimum"
         assert result["exact_log"]["status"] == "Optimum"
         assert result["status"] == "optimal"
         assert result["verification"]["verified"] is True
@@ -94,10 +96,10 @@ def test_lera_warm_start_contract(instance_path) -> None:
 
     loaded = load_td_instance(instance_path)
     cold = solve_duration(loaded, time_limit_s=120.0)
-    assert cold["exact_log"]["status"] == "Optimum"
+    assert cold["exact_log"]["search_status"] == "Optimum"
     seed = [r[1:-1] for r in routes_to_mamut(cold["routes"], loaded.instance.num_customers)]
     warm = solve_duration(loaded, time_limit_s=120.0, initial_routes=seed)
-    assert warm["exact_log"]["status"] == "Optimum"
+    assert warm["exact_log"]["search_status"] == "Optimum"
     assert warm["value"] == cold["value"]
     assert warm["status"] == "feasible"
     assert optimality_metadata(warm) is None

@@ -66,7 +66,7 @@ def test_rifki22_reproducer_cold_is_sound():
     require_benchmarks()
     inst = _load_rifki22()
     res = run_exact(inst, tl=40.0)
-    assert res["exact_log"]["status"] == "Optimum"
+    assert res["exact_log"]["search_status"] == "Optimum"
     assert res["value"] <= RIFKI22_TRUE_OPT + 1e-6
 
 
@@ -79,7 +79,7 @@ def test_rifki22_reproducer_warm_start_independent():
     inst = _load_rifki22()
     cold = run_exact(inst, tl=40.0)
     warm = run_exact(inst, tl=40.0, warm=[[4, 1, 6, 7, 8, 5], [3, 2]])
-    assert cold["exact_log"]["status"] == warm["exact_log"]["status"] == "Optimum"
+    assert cold["exact_log"]["search_status"] == warm["exact_log"]["search_status"] == "Optimum"
     assert cold["value"] == pytest.approx(warm["value"], abs=1e-6)
 
 

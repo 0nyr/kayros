@@ -236,7 +236,7 @@ def solve_duration(
 
     ``on_incumbent`` runs synchronously for each checker-valid candidate in ``incumbents``, with its checked ``value``, ``routes``, ``time`` and ``origin``. An exception in a user callback aborts the solve and propagates.
 
-    ``exact_log`` contains only search diagnostics. Even ``status="Optimum"`` describes the native search. Neither ``root_lp_value`` nor ``search_best_bound`` establishes a verified bound. Likewise, ``on_event`` and ``bound_events`` expose search estimates in ``search_global_lb``, with ``certified=False`` and ``global_lb=None``.
+    The native termination reason is ``exact_log["search_status"]``. The legacy ``exact_log["status"]`` is ``"Optimum"`` only for an independently verified optimum. Otherwise a completed search reports ``"Unverified"``. Interruption reasons are preserved. Neither ``root_lp_value`` nor ``search_best_bound`` establishes a verified bound. Likewise, ``on_event`` and ``bound_events`` expose search estimates in ``search_global_lb``, with ``certified=False`` and ``global_lb=None``.
 
     ``stab_alpha`` is the Neame dual-smoothing factor in [0, 1):
     pricing runs on EMA-smoothed duals with misprice-safe termination (CG

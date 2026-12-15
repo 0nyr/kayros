@@ -34,7 +34,7 @@ def test_default_pricing_options_are_recorded(instance_path) -> None:
     assert options["early_cuts"] == 0
     assert options["dssr"] == 0
     assert options["verify_final"] is False
-    assert result["exact_log"]["status"] == "Optimum"
+    assert result["exact_log"]["search_status"] == "Optimum"
     assert result["value"] == pytest.approx(R201_25_OPTIMUM, rel=1e-9)
     assert result["closure_census"]["cg_unresolved_final_pricing"] == 0
 
@@ -48,7 +48,7 @@ def test_options_do_not_change_the_optimum(instance_path) -> None:
     assert plain["pricing_counters"]["near_columns_added"] == 0
     wide = _solve(instance_path, near_rel=0.5)
     for result in (plain, wide):
-        assert result["exact_log"]["status"] == "Optimum"
+        assert result["exact_log"]["search_status"] == "Optimum"
         assert result["value"] == pytest.approx(R201_25_OPTIMUM, rel=1e-9)
         assert result["closure_census"]["cg_unresolved_final_pricing"] == 0
 

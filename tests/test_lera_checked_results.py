@@ -170,3 +170,26 @@ def test_stale_or_reconstructed_result_cannot_be_stamped(monkeypatch, field):
     elif field == "bound":
         result["lower_bound"] = 123.0
     assert optimality_metadata(result) is None
+
+
+def _legacy_checker_value(result):
+    # The 1.x recertification worker used the legacy token as its only gate.
+    status = (result.get("exact_log") or {}).get("status")
+    return result["value"] if status == "Optimum" else None
+
+
+@pytest.mark.parametrize("disabled, mismatch", [(True, False), (False, True), (False, False)])
+def test_legacy_client_only_accepts_verified_result(monkeypatch, disabled, mismatch):
+    native = _result(4.0, [(0, 1, 3), (0, 2, 3)]) if mismatch else _result()
+    _native(monkeypatch, native)
+    result = solve_duration(_instance(), verification_time_limit_s=0 if disabled else 60)
+    assert result["exact_log"]["search_status"] == "Optimum"
+    saved = json.loads(json.dumps(result))
+    for record in (result, saved):
+        if disabled or mismatch:
+            assert record["exact_log"]["status"] == "Unverified"
+            assert _legacy_checker_value(record) is None
+            assert optimality_metadata(record) is None
+        else:
+            assert _legacy_checker_value(record) == 3.0
+    assert optimality_metadata(saved) is None

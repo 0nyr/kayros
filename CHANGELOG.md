@@ -17,7 +17,7 @@ When the arrival function cannot be reconstructed, the pool retains the priced p
 - Read the top-level `status` for `optimal`, `feasible` or `no_incumbent`. Only `optimal` provides a certified `lower_bound`, zero `gap` and access to `optimality_metadata`. Use the original result and unchanged input when requesting metadata.
 - Verification independently enumerates routes and solves the partition problem in checker summation order for up to 10 customers. It uses up to 60 additional seconds by default. Set `verification_time_limit_s=0` to skip this step. Larger cases and incomplete searches can still return a checked feasible solution.
 - A retained warm start now includes explicit routes. Invalid seeds raise `ValueError`. The checker also evaluates incumbents before delivery to callbacks.
-- The native `exact_log` is diagnostic. Its former `best_bound` appears as `search_best_bound`. Bound events set `certified=False`, leave `global_lb` empty and expose the search estimate as `search_global_lb`.
+- The native termination reason is now `exact_log["search_status"]`. The legacy `exact_log["status"]` reserves `"Optimum"` for independently verified results and uses `"Unverified"` for other native completions. Its former `best_bound` appears as `search_best_bound`. Bound events set `certified=False`, leave `global_lb` empty and expose the search estimate as `search_global_lb`.
 - Use the archived benchmark edition with the pinned checker. See the [installation instructions](README.md#install).
 
 ### Known limitations
