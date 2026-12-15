@@ -10,22 +10,18 @@ Vertex conventions: MAMUT uses ``0..n`` with the depot at 0; Lera's BPC uses a
 start depot ``o = 0``, customers ``1..n`` and a distinct end depot ``d = n+1``
 (a copy of the depot). ``routes_to_mamut`` maps solver paths back.
 
-Certificate arithmetic: all master objective coefficients are checker-exact
-(every column repriced by the kayros port of the reference checker on the raw
-MAMUT ATFs) and the reported ``value`` of a solution is bit-identical to
-``compute_solution_cost`` on its routes. An optimality certificate therefore
-reads as :data:`CERTIFICATE`: optimal under checker-exact route costs and
-standard LP/pricing tolerances, with pricing completeness modulo Lera's
-epsilon arithmetic (the labeling-internal comparisons keep the vendored
-epsilon semantics; zero divergences observed in practice).
+Native search provides candidate routes and diagnostics. Only complete independent verification under mamut-routing-lib 0.11.0 can establish a global Duration optimum.
 """
 
 from __future__ import annotations
 
+from copy import deepcopy
 import json
 from typing import Any, Callable
 
 from mamut_routing_lib.td import LoadedTDInstance
+
+from . import _results
 
 
 _AUTO_MEMORY_FRACTION = 0.8  # M13.2: fraction of available memory the auto guard may use
@@ -228,36 +224,19 @@ def solve_duration(
     memory_limit_mb: float | None = None,
     near_rel: float = 0.10,
     heuristic_cut_blind: bool = True,
+    verification_time_limit_s: float = 60.0,
 ) -> dict[str, Any]:
     """Run the Lera BPC (duration objective) on a loaded MAMUT TD instance.
 
-    Returns the parsed result JSON: ``exact_log`` (BCP execution log),
-    ``incumbents`` (anytime UB stream), and ``value``/``routes`` when a
-    solution was found. Routes are in Lera vertex numbering (see
-    ``routes_to_mamut``).
+    The result's ``status`` is ``optimal`` only after independent verification. In that case ``lower_bound`` equals the checked ``value`` and ``gap`` is zero. Otherwise the result is ``feasible`` with a checked solution, or ``no_incumbent`` with ``value=None`` and empty routes. Routes use Lera numbering (see ``routes_to_mamut``).
 
-    ``on_incumbent`` makes the solve anytime: it fires synchronously on
-    every new BCP incumbent with the same record that lands in the result's
-    ``incumbents`` array (``{"time", "value", "origin", "routes"}``, routes in
-    Lera numbering). Keep the hook cheap — the solve blocks on it; an exception
-    raised inside it aborts the solve and propagates.
+    ``verification_time_limit_s`` allows an additional 60 seconds by default after native completion. Use 0 to disable verification. The independent enumeration supports up to 10 customers. See ``verification`` for its outcome. Time and memory interruptions leave the result uncertified.
 
-    ``initial_routes`` warm-starts the BPC with heuristic incumbent
-    routes as customer-id sequences without depots (``kayros.Solution.routes``
-    fits directly). They are repriced under the solver's own arithmetic, added
-    as initial columns, and — when they still partition the customers — their
-    total becomes the initial upper bound; the result carries a ``warm_start``
-    record. If the BPC proves optimality without improving on that bound, the
-    result has the proven ``value`` but an **empty** ``routes`` list: the
-    initial routes are the optimum and the caller already holds them.
+    ``initial_routes`` must contain a complete, feasible solution as customer sequences without depots. Invalid seeds raise ValueError before search. An unbeaten seed is returned with explicit paths, departure times and durations.
 
-    Gap diagnostic: on ``TimeLimitReached``, ``exact_log.best_bound``
-    is a valid lower bound whenever the root relaxation finished (the best
-    open node's bound; absent when the TL hit during root CG — a truncated
-    restricted master value is *not* a valid bound), and
-    ``exact_log.best_int_value`` the best upper bound, so
-    ``(best_int_value - best_bound) / best_int_value`` is the proven gap.
-    ``exact_log.root_lp_value`` carries the root LP bound itself.
+    ``on_incumbent`` runs synchronously for each checker-valid candidate in ``incumbents``, with its checked ``value``, ``routes``, ``time`` and ``origin``. An exception in a user callback aborts the solve and propagates.
+
+    ``exact_log`` contains only search diagnostics. Even ``status="Optimum"`` describes the native search. Neither ``root_lp_value`` nor ``search_best_bound`` establishes a verified bound. Likewise, ``on_event`` and ``bound_events`` expose search estimates in ``search_global_lb``, with ``certified=False`` and ``global_lb=None``.
 
     ``stab_alpha`` is the Neame dual-smoothing factor in [0, 1):
     pricing runs on EMA-smoothed duals with misprice-safe termination (CG
@@ -265,16 +244,7 @@ def solve_duration(
     monotonically harmful with the pool-based pricing ladder — experimental
     knob only. When on, the result carries a ``stabilization`` record.
 
-    ``memory_limit_mb`` is the M13.2 memory self-guard: an RSS watermark the
-    prover polls at the same points as the time-limit deadline. When crossed,
-    the solve unwinds cleanly and returns ``exact_log.status ==
-    "MemoryLimitReached"`` with honest bounds (an OPEN verdict, never a
-    certificate), instead of the OS OOM-killing the process with no result
-    (the full-horizon TDVRP label-accumulation pathology). ``None`` (default)
-    resolves the limit from the machine: own RSS + ~80% of currently
-    available memory, capped by the cgroup limit when one is set. ``0``
-    disables the guard. The result's ``memory`` record carries the resolved
-    limit, the peak RSS and whether the guard tripped.
+    ``memory_limit_mb`` is a resident memory watermark in MiB. A positive value applies to both search and verification, and 0 disables the guard. The default ``None`` enables an automatic guard for native search based on current memory availability and cgroup limits. The ``memory`` record carries the native limit, peak usage and whether the guard tripped.
 
     ``near_rel`` (1.7.0) lets an Exact pricing pass that found at least one new
     negative column also contribute the routes whose reduced cost lies in
@@ -301,8 +271,7 @@ def solve_duration(
     ``heuristic_cut_blind`` (0 off, 1 on, 2 an extra cut-blind level before the
     ordinary one) and ``lam_iterate`` records the queue-iterating last-arc merge.
 
-    Two records (since 1.8.0) let a caller judge a result without reading the
-    log. They are written by the solve and read by none of its decisions.
+    The following records describe the native search only. The independent verifier does not use either record.
 
     ``closure_conditions`` states whether every node closure was backed by a
     finished Exact pricing pass that found no new column:
@@ -340,9 +309,7 @@ def solve_duration(
     the duals of the pass is below ``-epsilon``, which an optimal LP on true
     duals excludes. A sound pricing leaves the phantom counters,
     ``labeling_below_checker_columns`` and ``verify_final_negative_columns``
-    at 0. A non-zero phantom count means that the labeling arithmetic is
-    optimistic on that instance, and a certificate obtained from such a run
-    should not be trusted.
+    at 0. Nonzero phantom counts indicate optimistic labeling arithmetic. ``empty_route_reconstructions`` counts failures to recover a timed route from a priced path.
     """
     try:
         from kayros import _lera
@@ -366,7 +333,15 @@ def solve_duration(
     # arrival vertical-free for the legacy arithmetic.
     import os as _os
 
-    if _has_stepwise_atfs(loaded):
+    if loaded.instance.depot != 0:
+        raise ValueError("solve_duration requires depot 0")
+    # Callbacks and concurrent Python code can mutate the caller's data while
+    # native search releases the GIL. Price and verify the submitted snapshot.
+    original = loaded
+    loaded = deepcopy(original)
+    seed = None if initial_routes is None else _results.checked_seed(loaded, initial_routes)
+    stepwise = _has_stepwise_atfs(loaded)
+    if stepwise:
         _os.environ["KAYROS_STEP_EXACT"] = "1"
     else:
         _os.environ.pop("KAYROS_STEP_EXACT", None)
@@ -387,20 +362,20 @@ def solve_duration(
         kwargs["node_limit"] = node_limit
     if on_incumbent is not None:
         def _hook(incumbent_json: str) -> None:
-            on_incumbent(json.loads(incumbent_json))
+            checked = _results.checked_incumbent(loaded, json.loads(incumbent_json))
+            if checked is not None:
+                on_incumbent(checked)
 
         kwargs["on_incumbent"] = _hook
     if on_event is not None:
-        kwargs["on_event"] = lambda payload: on_event(json.loads(payload))
-    if initial_routes is not None:
-        kwargs["initial_routes"] = [[int(c) for c in route] for route in initial_routes]
+        kwargs["on_event"] = lambda data: on_event(_results.search_event(json.loads(data)))
+    if seed is not None:
+        kwargs["initial_routes"] = [row["path"][1:-1] for row in seed["routes"]]
     result = json.loads(_lera.solve_duration_json(json.dumps(payload), **kwargs))
-    result["stepwise_atfs"] = any(
-        xs[k + 1] == xs[k]
-        for _, _, xs, _ in payload["mamut_raw"]["atfs"]
-        for k in range(len(xs) - 1)
+    result["stepwise_atfs"] = stepwise
+    return _results.finish(
+        loaded, original, result, seed, verification_time_limit_s, memory_limit_mb
     )
-    return result
 
 
 def routes_to_mamut(routes: list[dict[str, Any]], num_customers: int) -> list[list[int]]:
@@ -409,14 +384,9 @@ def routes_to_mamut(routes: list[dict[str, Any]], num_customers: int) -> list[li
     return [[0 if v == end_depot else int(v) for v in route["path"]] for route in routes]
 
 
-#: The honest wording of a kayros lera optimality certificate. The route-cost
-#: arithmetic is exact by construction (see the module docstring); the LP dual
-#: bounds carry the standard solver tolerances and pricing completeness is
-#: modulo the vendored epsilon comparisons — so a certificate never claims
-#: more than this sentence.
 CERTIFICATE = (
-    "optimal under checker-exact route costs and standard LP/pricing "
-    "tolerances, completeness modulo Lera epsilon dominance"
+    "Global Duration optimum under mamut-routing-lib 0.11.0, verified by "
+    "exhaustive route enumeration and ordered subset dynamic programming."
 )
 
 
@@ -430,22 +400,11 @@ def optimality_metadata(
 ) -> dict[str, Any] | None:
     """Build a structured optimality stamp from a :func:`solve_duration` result.
 
-    Returns ``None`` unless the solve terminated with status ``Optimum``.
-    Stepwise (value-jump) instances stamp like any other since M13.0: the
-    exact tagged-vertical labeling is their production path, validated by the
-    2026-07-17/18 full-family campaign (0 unsound, 0 poisoned, cross-platform
-    exact agreement; the former single-run refusal guarded the retired
-    mollified path, see ``cpp/lera/NOTICE.md`` item 9).
-    Returns a plain dict in the shape mamut-routing-lib stores under
-    BKS ``metadata["optimality"]`` (``OptimalityMetadata``): the prover string
-    names this kayros version and LP backend, ``certificate`` is
-    :data:`CERTIFICATE`, ``proven_optimum`` is the solve's checker-exact
-    objective and ``dual_bound`` the matching lower bound. ``campaign`` (a
-    self-contained provenance sentence), ``wall_time_s`` and ``time_limit_s``
-    are the caller's to provide; ``date`` defaults to today (ISO).
+    Pass the unchanged result directly. An edited dictionary, a JSON round trip or a change to the original input invalidates the association with the verified solve. In these cases and for any uncertified result the function returns ``None``.
+
+    The returned dictionary conforms to mamut-routing-lib's ``OptimalityMetadata`` schema. The ``date`` defaults to today in ISO format.
     """
-    exact_log = result.get("exact_log") or {}
-    if exact_log.get("status") != "Optimum":
+    if not _results.can_stamp(result):
         return None
 
     from datetime import date as _date
@@ -455,12 +414,14 @@ def optimality_metadata(
     backend = getattr(_lera, "LP_BACKEND", "HiGHS")
     stamp: dict[str, Any] = {
         "proven": True,
-        "prover": f"kayros {__version__} lera BPC ({backend} LP backend)",
+        "prover": f"kayros {__version__} exhaustive Duration verifier (search with {backend} LP backend)",
         "certificate": CERTIFICATE,
         "date": date if date is not None else _date.today().isoformat(),
-        "arithmetic": "checker-exact-routes",
+        "arithmetic": "binary64 route durations summed in first-customer order",
+        "checker": "mamut-routing-lib 0.11.0",
+        "note": f"Duration on {result['instance_name']}, input and solution SHA-256 {result['verification']['binding']}",
         "proven_optimum": result.get("value"),
-        "dual_bound": exact_log.get("best_bound"),
+        "dual_bound": result["lower_bound"],
     }
     if wall_time_s is not None:
         stamp["wall_time_s"] = float(wall_time_s)
