@@ -35,7 +35,7 @@ void preprocess_service_waiting(json& instance)
 			const Interval tail(a(i)+s(i), b(i)+s(i)), head(a(j)+s(j), b(j)+s(j));
 			auto clipped = arr.RestrictImage(head).RestrictDomain(tail);
 			// A refused repair leaves the original gap for the strict inverse check.
-			auto prefix = fifo_prefix::repair(instance, i, j, b(j), tail, head, tau[i][j], arr, clipped);
+			auto prefix = fifo_prefix::repair(instance, i, j, b(j), tail, head, tau[i][j], arr, clipped, s(j));
 			if (prefix)
 				tau[i][j] = std::move(*prefix);
 			else
