@@ -47,6 +47,12 @@ static void check_rounded_joins()
     const auto fixed = repair(instance, 1, 4, 3, tail, head, tau, arr, arr, 1.);
     check(fixed && valid(*fixed, tail, head), "repair reverse overlap");
     check_reverse(*fixed);
+    PWLFunction split;
+    split.AddPiece(LinearFunction({0, 2}, {1, 3}));
+    split.AddPiece(LinearFunction({std::nextafter(1., 2.), 3}, {1.5, 3}));
+    const auto full = repair(instance, 1, 4, 2, tail, {2, 3}, tau, arr, split, 1.);
+    check(full && valid(*full, {0, 1.5}, {2, 3}), "retain full feasible plateau after clipped gap");
+    check(roundtrip(*full).Value(1.5) == 3, "service at last feasible departure");
     const auto rebuilt = *fixed + id;
     check(rebuilt.Value(1.) == 3 && rebuilt.Value(1.5) == 3, "preserve serviced plateau");
     check(!decreasing_knots(rebuilt), "plateau allowed");

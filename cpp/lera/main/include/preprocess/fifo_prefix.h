@@ -166,10 +166,12 @@ inline std::optional<PWLFunction> repair(const json& instance, Vertex i, Vertex 
         const auto latest = cutoff(x, y, close);
         if (!latest || x.front() != original.Domain().left || x.back() != original.Domain().right) return {};
         const double start = std::max(tail.left, x.front());
-        const double stop = std::min({tail.right, *latest, clipped.Piece(k-1).domain.right});
+        const double stop = std::min(tail.right, *latest);
         if (start != clipped.Domain().left || stop < start) return {};
 
-        // Keep only the first connected component. Never join over the gap.
+        // A clipped gap may hide a feasible plateau. Use the raw continuous
+        // function over the entire prefix instead of bridging clipped pieces.
+        if (clipped.Piece(k-1).domain.right < stop) return rebuild(x, y, {start, stop}, head, service);
         PWLFunction prefix;
         for (int h = 0; h < k; ++h) {
             const auto& p = clipped.Piece(h);
