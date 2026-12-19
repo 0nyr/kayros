@@ -43,15 +43,9 @@ jobs:
         run: python -m pip install --upgrade pip
       - name: Install Boost.Graph and GMP
         run: sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y libboost-graph-dev libgmp-dev
-      - name: Fetch the pinned MAMUT library and test families
+      - name: Fetch the pinned MAMUT test families
         run: bash .github/checkout-test-data.sh "$RUNNER_TEMP/mamut-routing"
-      - name: Build the pinned native library for this Python
-        run: python .github/stage-mamut-wheel.py "$RUNNER_TEMP/mamut-routing"
-      - name: Install the editable Kayros with isolated build dependencies
-        env:
-          PIP_FIND_LINKS: ${{ runner.temp }}/mamut-routing/wheels
-          PIP_BUILD_CONSTRAINT: ${{ runner.temp }}/mamut-routing/wheels/constraints.txt
-          PIP_CONSTRAINT: ${{ runner.temp }}/mamut-routing/wheels/constraints.txt
+      - name: Install Kayros with isolated build dependencies
         run: python -m pip install -e . --group dev
       - name: Check the solver and exact library extensions
         run: python -c "import kayros._core, kayros._lera, mamut_routing_lib._td_exact"
@@ -103,14 +97,7 @@ jobs:
           CIBW_BEFORE_ALL_LINUX: >
             dnf -y install boost-devel boost1.78-devel gmp-devel git &&
             bash {project}/.github/checkout-test-data.sh /tmp/mamut-routing
-          # The library uses Boost.Multiprecision under C++20. The image's
-          # Boost 1.66 expects the removed std::allocator::rebind member.
-          CIBW_BEFORE_BUILD: CPLUS_INCLUDE_PATH=/usr/include/boost1.78 python {project}/.github/stage-mamut-wheel.py /tmp/mamut-routing
-          CIBW_ENVIRONMENT: >-
-            PIP_FIND_LINKS=/tmp/mamut-routing/wheels
-            UV_FIND_LINKS=/tmp/mamut-routing/wheels
-            PIP_CONSTRAINT=/tmp/mamut-routing/wheels/constraints.txt
-            PIP_BUILD_CONSTRAINT=/tmp/mamut-routing/wheels/constraints.txt
+          CIBW_ENVIRONMENT: CPLUS_INCLUDE_PATH=/usr/include/boost1.78
           CIBW_TEST_REQUIRES: "pytest>=8"
           CIBW_TEST_ENVIRONMENT: MAMUT_ROUTING_ROOT=/tmp/mamut-routing KAYROS_REQUIRE_BENCHMARKS=1
           CIBW_TEST_COMMAND: >

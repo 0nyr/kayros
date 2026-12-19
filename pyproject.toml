@@ -1,5 +1,5 @@
 [build-system]
-requires = ["scikit-build-core>=0.10", "pybind11>=2.13", "mamut-routing-lib>=0.13.0.dev0,<0.14"]
+requires = ["scikit-build-core>=0.10", "pybind11>=2.13", "mamut-routing-lib==0.13.0"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -11,7 +11,7 @@ name = "kayros"
 # Bump BY HAND alongside this key: CITATION.cff `version:`, the README status
 # line, and create the matching GitHub release tag vX.Y.Z (publish.yml ships
 # the wheels to PyPI on release).
-version = "2.0.0.dev0"
+version = "2.0.0"
 description = "Time-dependent vehicle routing with duration and fleet-cost-plus-duration objectives (TDVRPTW and TDVRP)"
 readme = "README.md"
 # The 4 authors in citation order, all in the same form (name only), so that
@@ -51,9 +51,9 @@ classifiers = [
 ]
 # The benchmark and checker dependency: loaders of the family collections,
 # the exact evaluation profiles (td-binary64-exact-v1) and the BKS helpers.
-# Kayros 2.0 follows the development head of 0.13 until its release.
+# Use the same exact evaluator for the build and at runtime.
 dependencies = [
-    "mamut-routing-lib>=0.13.0.dev0,<0.14",
+    "mamut-routing-lib==0.13.0",
 ]
 
 [dependency-groups]

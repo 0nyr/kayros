@@ -6,30 +6,25 @@
 
 The name is a nod to [*Kairos*](https://en.wikipedia.org/wiki/Kairos), the ancient Greek notion of the *right, opportune moment*, fitting for a time-dependent solver where *when* each route departs is itself a decision. It is also a [recursive acronym](https://en.wikipedia.org/wiki/Recursive_acronym): **K**ayros **A**nytime-**Y**ielding **R**outing **O**ptimization **S**olver.
 
-**Version 2.0 is in development.** Its heuristic checks solutions under the MAMUT profile `td-binary64-exact-v1`. The branch-price-and-cut solver claims optimality only when the ledger of its exact layer certifies the run. The ledger decides in rational arithmetic on the instance as this profile defines it, and the separate program `kayros_ledger_verify` replays its record. The floating-point bounds and the native stopping condition of the solver are diagnostics.
+**Version 2.0.0** uses the exact rational objective to compare incumbents. The heuristic checks solutions under the MAMUT profile `td-binary64-exact-v1`. The branch-price-and-cut solver claims optimality only when the ledger of its exact layer certifies the run. The ledger decides in rational arithmetic on the instance as this profile defines it, and the separate program `kayros_ledger_verify` replays its record. The floating-point bounds and the native stopping condition of the solver are diagnostics.
 
 > **Stepwise pricing fixed in [Kayros 1.8.0](https://github.com/0nyr/kayros/releases/tag/v1.8.0).** On instances with jumps in travel time, such as Rifki2020, the exact component in releases 1.1.0 through 1.7.1 could miss improving routes. Recompute affected bounds and optimality certificates. This defect did not affect feasibility checks, jump-free instances or the anytime local search. See [issue 11](https://github.com/0nyr/kayros/issues/11).
 
 ## Install
 
-**MAMUT-routing edition r1** (`mamut-routing/0.1`) requires the 2.0 reader. Until Kayros 2.0.0 is released on PyPI, install Kayros from the `main` branch using the source instructions below.
+**MAMUT-routing edition r1** (`mamut-routing/0.1`) requires the 2.0 reader. Install with `python -m pip install kayros==2.0.0`. The manylinux x86-64 wheels support CPython 3.11 to 3.14 and use HiGHS. Kayros pins `mamut-routing-lib==0.13.0` for both compilation and evaluation.
+
+To migrate from 1.x, use `kayros.exact.solve_exact` in place of `kayros.lera.solve_duration`. Pass routes as customer lists without depot markers. Compare `exact_cost` values directly. Two distinct rational costs can round to the same displayed value. Read [the migration table](CHANGELOG.md#migrating-to-20) for changes to heuristic parameters and work budgets.
 
 For the [archived benchmarks](https://github.com/ANR-MAMUT/MAMUT-routing-archive-2026-11/tree/c2c70851d28d6a9d0bc2b1d5e0f53d6e05abceac), install [Kayros 1.8.0 from PyPI](https://pypi.org/project/kayros/1.8.0/) with `pip install kayros==1.8.0`. It pins `mamut-routing-lib==0.11.0`. The [1.8.0 interface](https://github.com/0nyr/kayros/blob/v1.8.0/README.md) reports a global Duration optimum only after independent verification on up to 10 customers. A checked feasible solution alone carries no certified bound. Historical 1.7.1 runs used the earlier interface and remain subject to the advisory above.
 
-For the 2.0 development version, build a wheel of the pinned MAMUT library with pip 25.1 or later. The directory must also be visible to pip's isolated build environment when it installs Kayros from a checkout or a source distribution.
+For a source installation, use a C++23 compiler, Boost.Graph and GMP development files. The build backend supplies CMake 3.26 or later. CMake builds HiGHS statically if it cannot find an installed copy. To install the editable package and tests with pip 25.1 or later, run the following commands in a virtual environment.
 
-```sh
-export PIP_FIND_LINKS="$PWD/kayros-build-wheels"
-mkdir -p "$PIP_FIND_LINKS"
-python -m pip wheel --no-deps --wheel-dir "$PIP_FIND_LINKS" "mamut-routing-lib @ git+https://github.com/ANR-MAMUT/MAMUT-routing-lib.git@9b0ea97cae328d2c3c6d487e74e343a9a1dd059f"
-git clone https://github.com/0nyr/kayros.git
+```bash
+git clone --branch v2.0.0 --depth 1 https://github.com/0nyr/kayros.git
 cd kayros
 python -m pip install --group dev -e .
 ```
-
-To install from a development source distribution, run `python -m pip install ./kayros-2.0.0.dev0.tar.gz` with the same `PIP_FIND_LINKS`. CMake discovers the library's header and GMP linkage through its `MAMUTRouting::td_exact` target. For a standalone CMake build, install the pinned wheel in your environment and pass `-DMAMUTRouting_DIR="$(python -m mamut_routing_lib.cmake)"` to CMake.
-
-The development build supports CPython 3.11 to 3.14. Building both projects from source requires a C++23 compiler, Boost.Graph and GMP development files. The Kayros build backend provides CMake 3.26 or later. CMake builds HiGHS statically when it cannot find an installed copy. Link-time optimization for the branch-price-and-cut solver is enabled on supported toolchains (`KAYROS_LERA_IPO`).
 
 The examples use paths relative to a MAMUT-routing checkout with the corresponding family submodule and sidecars installed. [Benchmark collections](https://github.com/ANR-MAMUT/MAMUT-routing)
 
@@ -93,10 +88,26 @@ The same Dabia incumbent from the heuristic example can seed the exact solver. I
 ```python
 from kayros.exact import solve_exact
 
-result = solve_exact(instance_path, time_limit=600.0, initial_routes=solution.routes)
+result = solve_exact(instance_path, time_limit=600.0, initial_routes=solution.routes, record_path="proof.ledger")
 print(result.status, result.termination_reason, result.exact_cost)
 print(result.reported_best_bound, result.certified_dual_bound)
 ```
+
+### Replay a proof
+
+From the root of the v2.0.0 source checkout, build the standalone verifier with the same compiler and libraries. It runs without a linear programming backend.
+
+```bash
+python -m pip install 'cmake>=3.26' 'pybind11>=2.13' mamut-routing-lib==0.13.0
+cmake -S . -B build-verify -DCMAKE_BUILD_TYPE=Release -DKAYROS_WITH_LERA=OFF \
+  -DPython_EXECUTABLE="$(command -v python)" \
+  -Dpybind11_DIR="$(python -m pybind11 --cmakedir)" \
+  -DMAMUTRouting_DIR="$(python -m mamut_routing_lib.cmake)"
+cmake --build build-verify --target kayros_ledger_verify
+build-verify/cpp/exact/kayros_ledger_verify proof.ledger
+```
+
+The verifier reads the instance in the ledger header. For a benchmark claim, also check the ledger digest, match the header to the intended input and evaluation profile, and check the witness against the certified rational objective. A stopped replay leaves the claim unverified.
 
 ## Implementation
 

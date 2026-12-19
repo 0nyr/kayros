@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Resolve the library and family gitlinks from one edition of MAMUT-routing.
+# Resolve the family gitlinks from one edition of MAMUT-routing.
 set -euo pipefail
 
-root=${1:?usage: checkout-test-data.sh DESTINATION [full|smoke|library]}
+root=${1:?usage: checkout-test-data.sh DESTINATION [full|smoke]}
 mode=${2:-full}
-umbrella=9e1d3cf7ec4ce3de1ae9fcaf596b91a789c08ebe
+umbrella=03d590d16a28a2fe7039b94cde384e7fd6932de2
 org=https://github.com/ANR-MAMUT
 
 fetch_tree() {
@@ -27,15 +27,7 @@ checkout_family() {
     git -C "$directory" checkout -q --detach "$revision"
 }
 
-lib_revision=$(git -C "$root" rev-parse "$umbrella:MAMUT-routing-lib")
-fetch_tree "$root/MAMUT-routing-lib" "$org/MAMUT-routing-lib.git" "$lib_revision"
-git -C "$root/MAMUT-routing-lib" checkout -q --detach "$lib_revision"
-mkdir -p "$root/wheels"
-touch "$root/wheels/constraints.txt"
-
-if [[ $mode == library ]]; then
-    exit 0
-elif [[ $mode == smoke ]]; then
+if [[ $mode == smoke ]]; then
     checkout_family Dabia2013 TDVRPTW/n=25 sidecars/n=25
 elif [[ $mode == full ]]; then
     checkout_family Dabia2013 TDVRP TDVRPTW sidecars
